@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 340" width="380" height="340" role="img" aria-label="Skinner's front-facing skull in a red jacket and a golden straw hat">
+  <defs>
+    <clipPath id="jacket">
+      <path d="M44 328Q52 290 80 273Q103 259 144 254L163 247H217L235 254Q277 259 300 273Q328 290 336 328Q285 339 190 338Q95 339 44 328Z"/>
+    </clipPath>
+  </defs>
+  <!-- Red jacket and curved blue sleeve patches. -->
+  <path fill="#ba282c" stroke="#3e2028" stroke-width="7" stroke-linejoin="round" d="M44 328Q52 290 80 273Q103 259 144 254L163 247H217L235 254Q277 259 300 273Q328 290 336 328Q285 339 190 338Q95 339 44 328Z"/>
+  <g clip-path="url(#jacket)">
+    <path fill="#892127" d="M100 273L92 338H53L62 303ZM280 273L288 338H327L318 303Z"/>
+    <path fill="#91b5e6" d="M48 310Q66 290 94 287L89 328Q69 328 50 341ZM332 310Q314 290 286 287L291 328Q311 328 330 341Z"/>
+    <path fill="#4b75b7" d="M47 320Q65 300 93 297L90 306Q69 313 49 337ZM333 320Q315 300 287 297L290 306Q311 313 331 337Z"/>
+    <path fill="#d54c42" d="M103 276Q127 264 157 260L155 295L129 336H100ZM277 276Q253 264 223 260L225 295L251 336H280Z"/>
+  </g>
+  <path fill="#892127" stroke="#3e2028" stroke-width="5" stroke-linejoin="round" d="M144 260L163 245H217L236 260L227 276L190 322L153 276Z"/>
+  <path fill="#d54c42" stroke="#3e2028" stroke-width="5" stroke-linejoin="round" d="M146 262L162 252L181 279L190 293L228 251L240 266L205 309L181 338H152L171 311Z"/>
+  <!-- The back of the brim sits behind the head. -->
+  <path fill="#9f612a" stroke="#35211c" stroke-width="7" d="M14 127Q11 151 59 171Q107 188 190 186Q273 188 321 171Q369 151 366 127Q351 99 190 101Q29 99 14 127Z"/>
+  <path fill="#c68a33" d="M26 142Q45 163 121 175Q154 180 190 180Q226 180 259 175Q335 163 354 142Q295 160 190 161Q85 160 26 142Z"/>
+  <!-- Blank, rounded skull: symmetrical sockets, no nose or extra markings. -->
+  <path fill="#fff1da" stroke="#30262b" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" d="M92 140Q82 169 96 205Q109 232 137 237L142 250Q149 269 165 258L171 250Q173 268 187 265Q196 265 198 252Q205 266 216 263Q229 260 231 247L242 236Q272 230 284 205Q298 169 288 140Q247 118 190 118Q133 118 92 140Z"/>
+  <path fill="#c7ac92" d="M93 143Q156 121 190 127Q249 128 287 145Q291 155 290 168Q254 147 191 148Q133 149 89 169Q89 155 93 143Z"/>
+  <path fill="#e5cdb0" d="M270 163Q277 199 253 219Q246 226 225 231L222 244Q220 255 211 260Q221 263 225 254L230 243L241 234Q275 227 286 194Q289 182 289 167Z"/>
+  <ellipse cx="145" cy="192" rx="24" ry="31" fill="#a48c79"/>
+  <ellipse cx="235" cy="192" rx="24" ry="31" fill="#a48c79"/>
+  <ellipse cx="147" cy="190" rx="22" ry="29" fill="#151218"/>
+  <ellipse cx="233" cy="190" rx="22" ry="29" fill="#151218"/>
+  <!-- Golden crown, broad curved brim, and red hatband. -->
+  <path fill="#f2b842" stroke="#35211c" stroke-width="7" stroke-linejoin="round" d="M77 112Q81 53 130 24Q157 7 190 7Q223 7 250 24Q299 53 303 112Q263 129 190 129Q117 129 77 112Z"/>
+  <path fill="#ffdf82" d="M93 86Q110 36 155 20Q171 14 191 15Q144 30 116 80Z"/>
+  <path fill="#cd8835" d="M236 25Q282 43 296 101L272 105Q265 53 236 25Z"/>
+  <path fill="#d42c32" stroke="#7b222b" stroke-width="5" stroke-linejoin="round" d="M81 90Q132 64 190 64Q248 64 299 90L306 117Q251 133 190 132Q129 133 74 117Z"/>
+  <path fill="#ef5148" d="M93 87Q137 69 190 69Q243 69 287 87L289 95Q243 79 190 79Q137 79 91 95Z"/>
+  <path fill="#f2b842" stroke="#35211c" stroke-width="7" stroke-linejoin="round" d="M14 130Q20 113 72 105Q119 98 190 99Q261 98 308 105Q360 113 366 130Q366 143 343 154Q326 162 291 166Q254 139 190 139Q126 139 89 166Q54 162 37 154Q14 143 14 130Z"/>
+  <path fill="#ffdf82" d="M25 126Q50 108 142 106Q213 103 270 108Q322 112 344 123Q301 115 271 115Q119 106 25 126Z"/>
+  <path fill="#cd8835" d="M24 138Q62 149 97 145Q134 126 190 126Q246 126 283 145Q318 149 356 138Q340 156 293 161Q254 135 190 135Q126 135 87 161Q40 156 24 138Z"/>
+  <g stroke="#ac7132" stroke-width="3" stroke-linecap="round" fill="none" opacity=".75">
+    <path d="M106 72l7-12m9 14 7-12m109-5 6 12m11-8 6 12M48 131l13-4m15-2 15-4m198 1 15 3m15 3 13 4"/>
+  </g>
+</svg>

@@ -1,0 +1,5 @@
+# Third-party notices
+
+## PentAGI
+
+Skinner's `security monitor` is independently implemented and adapts the execution-monitor pattern and default thresholds from PentAGI (`vxcontrol/pentagi`, revision `bfe9bf15a5748c71d265cad6c1ef8eab293ce98b`). The upstream project is licensed under MIT; its license is reproduced at [`THIRD_PARTY/PentAGI/LICENSE`](THIRD_PARTY/PentAGI/LICENSE). The Skinner adaptation reviews saved JSONL evidence offline and does not invoke an adviser or change an agent run.

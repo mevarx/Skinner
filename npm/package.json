@@ -1,0 +1,34 @@
+{
+    "name":  "skinner-cli",
+    "version":  "0.1.0",
+    "description":  "Skinner, a Go-native terminal AI agent harness",
+    "license":  "Apache-2.0",
+    "homepage":  "https://github.com/mevarx/Skinner",
+    "repository":  {
+                       "type":  "git",
+                       "url":  "https://github.com/mevarx/Skinner"
+                   },
+    "bin":  {
+                "skinner":  "bin/skinner.js"
+            },
+    "os":  [
+               "linux",
+               "darwin",
+               "win32"
+           ],
+    "cpu":  [
+                "x64",
+                "arm64"
+            ],
+    "files":  [
+                  "bin/",
+                  "vendor/",
+                  "LICENSE-PERRIN",
+                  "NOTICE",
+                  "THIRD_PARTY/"
+              ],
+    "scripts":  {
+                    "fetch-binaries":  "pwsh -NoProfile -File scripts/fetch-binaries.ps1",
+                    "prepack":  "npm run fetch-binaries"
+                }
+}
