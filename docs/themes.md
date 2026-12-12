@@ -14,7 +14,7 @@ Skinner ships three dark field-terminal palettes built for offensive-security op
 
 ![Close-up of the small straw-hat skull and activity indicator above the composer](../assets/skinner-composer.png)
 
-On shorter terminals, Skinner uses a smaller portrait so the quick-start commands stay visible. The mascot keeps its colors when the terminal palette changes.
+On shorter terminals, Skinner uses a smaller portrait so the quick-start commands stay visible. The mascot keeps its colors when the terminal palette changes. The small reusable vector logo is [`assets/mascot-front.svg`](../assets/mascot-front.svg).
 
 ## Selecting a theme
 

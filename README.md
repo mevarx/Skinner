@@ -2,6 +2,8 @@
 
 # Skinner
 
+<img src="assets/mascot-front.svg" alt="Skinner mascot" width="72" height="64">
+
 **An offensive-security AI agent harness built in Go.**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
