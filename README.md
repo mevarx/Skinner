@@ -10,7 +10,7 @@
 
 <br>
 
-![Skinner terminal harness](assets/skinner-terminal.png)
+![Skinner welcome screen with the straw-hat mascot above the chat box](assets/skinner-terminal.png)
 
 </div>
 
