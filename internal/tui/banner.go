@@ -7,11 +7,6 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// renderPixelMascot draws the front-facing welcome portrait.
-func renderPixelMascot() string {
-	return fieldSkullArt
-}
-
 // renderSkinnerBlockLogo draws a crisp 3-line geometric block-letter SKINNER wordmark
 // with a horizontal theme gradient.
 func renderSkinnerBlockLogo() string {
@@ -43,7 +38,7 @@ func formatVersionLabel(version string) string {
 	return "v" + version
 }
 
-// renderBannerWithProviderState chooses the largest portrait and shortcut layout
+// renderBannerWithProviderState chooses the largest shortcut layout
 // that fits the available transcript space. A nonpositive height is unconstrained.
 func renderBannerWithProviderState(providerName, modelName, version string, width, height int, providerConfigured bool) string {
 	if width == 0 || width >= 80 {
@@ -68,22 +63,18 @@ func renderBannerCard(providerName, modelName, version string, termWidth int, pr
 
 	var cardBody string
 	if wide {
-		detailWidth := 31
-		if termWidth > 0 {
-			detailWidth = min(detailWidth, termWidth-lipgloss.Width(renderPixelMascot())-10)
-		}
-		title := lipgloss.JoinVertical(lipgloss.Left,
+		const detailWidth = 31
+		cardBody = lipgloss.JoinVertical(lipgloss.Left,
 			renderSkinnerBlockLogo(), tagline, "", truncateToWidth(chips, detailWidth), "",
 			bannerDividerStyle.Render(strings.Repeat("─", detailWidth)),
 			renderBannerQuickStart(providerConfigured),
 		)
-		cardBody = lipgloss.JoinHorizontal(lipgloss.Center, renderPixelMascot(), "    ", title)
 	} else {
-		titleWidth := max(1, termWidth-lipgloss.Width(midSkullArt)-9)
-		title := lipgloss.JoinVertical(lipgloss.Left,
+		titleWidth := max(1, termWidth-style.GetHorizontalFrameSize())
+		meta := lipgloss.JoinVertical(lipgloss.Left,
 			gradientWordmark(20), tagline, truncateToWidth(chips, titleWidth),
 		)
-		meta := lipgloss.JoinHorizontal(lipgloss.Center, midSkullArt, "   ", title)
+
 		modelKey, _ := bannerModelCommand(providerConfigured)
 		grid := bannerKeyStyle.Render(modelKey + "    /theme    /help")
 		divider := bannerDividerStyle.Render(strings.Repeat("─", max(cellWidth(meta), cellWidth(grid))))
@@ -150,7 +141,7 @@ func renderBannerQuickStart(providerConfigured bool) string {
 	return strings.Join(rows, "\n")
 }
 
-// Keep the skull and a useful next action even on a small terminal.
+// Keep the title and a useful next action even on a small terminal.
 func renderCompactBanner(providerName, modelName, version string, termWidth int) string {
 	center := lipgloss.NewStyle().Align(lipgloss.Center).Width(termWidth)
 	link := providerName
@@ -160,10 +151,7 @@ func renderCompactBanner(providerName, modelName, version string, termWidth int)
 	if providerName == "" {
 		link = "Connect a model with /provider"
 	}
-	studio := lipgloss.JoinHorizontal(lipgloss.Center,
-		miniSkullArt,
-		"  "+compactTitleStyle.Render("Skinner"),
-	)
+	studio := compactTitleStyle.Render("Skinner")
 	return center.Render(studio) + "\n" + center.Render(compactMutedStyle.Render("Field terminal")) + "\n" +
 		center.Render(compactFaintStyle.Render(truncateToWidth(link, termWidth))) + "\n" +
 		center.Render(compactFaintStyle.Render(formatVersionLabel(version)+"  /help"))

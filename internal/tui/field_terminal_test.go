@@ -53,26 +53,20 @@ func TestFieldTerminalLeavesLegacyThemeFilesUntouched(t *testing.T) {
 	}
 }
 
-func TestFieldTerminalMascotRendersFrontFacing(t *testing.T) {
+func TestMascotOnlyAboveComposer(t *testing.T) {
 	restoreTheme(t)
 	if _, err := ActivateTheme(DefaultThemeName); err != nil {
 		t.Fatal(err)
 	}
-	art := renderPixelMascot()
-	if lipgloss.Width(art) != 38 || lipgloss.Height(art) != 17 {
-		t.Errorf("boot portrait should fit 38×17 cells, got %d×%d", lipgloss.Width(art), lipgloss.Height(art))
-	}
-	for name, hex := range map[string]string{
-		"straw": "#f2b842", "red band": "#d42c32", "bone": "#fff1da",
-		"jacket": "#ba282c", "blue trim": "#4b75b7", "eye sockets": "#151218",
-	} {
-		ink := lipgloss.Color(hex)
-		if !strings.Contains(art, sgrFg(ink)) && !strings.Contains(art, sgrBg(ink)) {
-			t.Errorf("boot skull lacks its %s", name)
+	for _, width := range []int{40, 58, 100} {
+		banner := renderBannerWithProviderState("", "", "dev", width, 30, false)
+		ink := companionPalette['Y']
+		if strings.Contains(banner, sgrFg(ink)) || strings.Contains(banner, sgrBg(ink)) {
+			t.Errorf("welcome still shows the straw hat at width %d", width)
 		}
-	}
-	if strings.Contains(art, sgrFg(lipgloss.Color("#88818b"))) || strings.Contains(art, sgrBg(lipgloss.Color("#88818b"))) {
-		t.Error("the retired anchor is still rendered")
+		if !strings.Contains(stripANSI(banner), "/help") {
+			t.Errorf("welcome lost /help at width %d", width)
+		}
 	}
 	m := newTestModel(nil)
 	m.height = 24
@@ -92,7 +86,7 @@ func TestFieldTerminalMascotRendersFrontFacing(t *testing.T) {
 	}
 }
 
-func TestMidWidthPortraitKeepsItsQuickStartVisible(t *testing.T) {
+func TestMidWidthBannerKeepsItsQuickStartVisible(t *testing.T) {
 	view := renderBannerWithProviderState("", "", "dev", 58, 9, false)
 	if h := lipgloss.Height(view); h > 9 {
 		t.Errorf("mid-width welcome needs %d rows; only nine are available in a compact viewport", h)

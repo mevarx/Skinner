@@ -261,7 +261,7 @@ func TestMascotHasNoSmilies(t *testing.T) {
 			}
 		}
 	}
-	bot := stripANSI(renderPixelMascot())
+	bot := stripANSI(strings.Join(composerSkullRows, "\n"))
 	if strings.ContainsAny(bot, "︶︵︷") {
 		t.Errorf("pixel mascot contains smiley glyph: %q", bot)
 	}
