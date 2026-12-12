@@ -1,0 +1,99 @@
+package main
+
+import "testing"
+
+// Server commands take their own flags, so cobra must not parse them; Skinner's flags precede the server name.
+func TestSplitMCPAddArgs(t *testing.T) {
+	cases := []struct {
+		name       string
+		args       []string
+		wantServer []string
+		wantConfig string
+	}{
+		{
+			name:       "server flag -y is not ours",
+			args:       []string{"demo", "npx", "-y", "@scope/server", "."},
+			wantServer: []string{"demo", "npx", "-y", "@scope/server", "."},
+		},
+		{
+			name:       "config before the server name",
+			args:       []string{"--config", "/tmp/c.toml", "demo", "npx", "-y", "pkg"},
+			wantServer: []string{"demo", "npx", "-y", "pkg"},
+			wantConfig: "/tmp/c.toml",
+		},
+		{
+			name:       "config=value form",
+			args:       []string{"--config=/tmp/c.toml", "demo", "node", "s.js"},
+			wantServer: []string{"demo", "node", "s.js"},
+			wantConfig: "/tmp/c.toml",
+		},
+		{
+			name:       "separator then server args",
+			args:       []string{"sep", "docker", "--", "run", "-i", "--rm", "img"},
+			wantServer: []string{"sep", "docker", "run", "-i", "--rm", "img"},
+		},
+		{
+			name:       "config after separator, space form",
+			args:       []string{"sep", "docker", "--", "run", "--config", "/tmp/c.toml"},
+			wantServer: []string{"sep", "docker", "run"},
+			wantConfig: "/tmp/c.toml",
+		},
+		{
+			name:       "config after separator, equals form",
+			args:       []string{"sep", "docker", "--", "run", "--config=/tmp/c.toml"},
+			wantServer: []string{"sep", "docker", "run"},
+			wantConfig: "/tmp/c.toml",
+		},
+		{
+			name:       "a config flag after the server name is the server's",
+			args:       []string{"demo", "npx", "--config", "/srv/conf.json"},
+			wantServer: []string{"demo", "npx", "--config", "/srv/conf.json"},
+		},
+		{
+			name:       "server with no arguments",
+			args:       []string{"bare", "myserver"},
+			wantServer: []string{"bare", "myserver"},
+		},
+		{
+			name:       "verbose is ours",
+			args:       []string{"--verbose", "demo", "npx", "-y", "pkg"},
+			wantServer: []string{"demo", "npx", "-y", "pkg"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server, configPath := splitMCPAddArgs(tc.args)
+
+			if len(server) != len(tc.wantServer) {
+				t.Fatalf("server args = %#v, want %#v", server, tc.wantServer)
+			}
+			for i := range server {
+				if server[i] != tc.wantServer[i] {
+					t.Fatalf("server args = %#v, want %#v", server, tc.wantServer)
+				}
+			}
+			if configPath != tc.wantConfig {
+				t.Errorf("configPath = %q, want %q", configPath, tc.wantConfig)
+			}
+		})
+	}
+}
+
+func TestSplitMCPAddArgsDropsSeparator(t *testing.T) {
+	server, _ := splitMCPAddArgs([]string{"sep", "docker", "--", "run", "--rm"})
+	for _, a := range server {
+		if a == "--" {
+			t.Fatalf("the -- separator leaked into the server args: %#v", server)
+		}
+	}
+}
+
+func TestRunMCPAddRejectsMissingArgsAfterSkinnerFlags(t *testing.T) {
+	if err := runMCPAdd(nil, []string{"--config", "foo.toml"}); err == nil {
+		t.Fatal("expected usage error instead of panic when positional args are missing")
+	}
+	if err := runMCPAdd(nil, []string{"--config", "foo.toml", "onlyname"}); err == nil {
+		t.Fatal("expected usage error when command arg is missing")
+	}
+}
