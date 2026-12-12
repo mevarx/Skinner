@@ -1,0 +1,303 @@
+package redteam
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+)
+
+const mcpProtocolVersion = "2024-11-05"
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type mcpToolDef struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+var mcpTools = []mcpToolDef{
+	{
+		Name:        "redteam_recon",
+		Description: "Offline passive attack-surface extraction: hosts, URLs, ports, domains, hashes, and high-signal exposures. No network access.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence": map[string]any{"type": "string", "description": "Captured log lines, HTTP responses, or JSONL telemetry (max 256 KiB)."},
+			},
+			"required": []string{"evidence"},
+		},
+	},
+	{
+		Name:        "redteam_surface",
+		Description: "Offline offensive audit of Dockerfiles, Compose files, and Kubernetes manifests; each finding names the exploitation primitive.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"manifest": map[string]any{"type": "string", "description": "Dockerfile or container manifest content."},
+				"kind":     map[string]any{"type": "string", "description": "Optional target kind: auto, dockerfile, compose, or k8s."},
+			},
+			"required": []string{"manifest"},
+		},
+	},
+	{
+		Name:        "redteam_sigma",
+		Description: "Offline Sigma rule audit: structural defects, detection blind spots, and ATT&CK coverage.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"rule": map[string]any{"type": "string", "description": "Sigma YAML rule content."},
+			},
+			"required": []string{"rule"},
+		},
+	},
+	{
+		Name:        "redteam_yara",
+		Description: "Offline YARA rule audit: structure, metadata hygiene, broad-condition noise, and ATT&CK coverage.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"rule": map[string]any{"type": "string", "description": "YARA rule content."},
+			},
+			"required": []string{"rule"},
+		},
+	},
+	{
+		Name:        "redteam_opsec",
+		Description: "Offline OPSEC review of Skinner headless JSONL: repeated tooling, noisy volume, burst tempo, destructive and credential-theft signatures.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence":         map[string]any{"type": "string", "description": "Skinner headless JSONL tool_result events (max 256 KiB)."},
+				"same_tool_limit":  map[string]any{"type": "integer", "minimum": 1},
+				"total_tool_limit": map[string]any{"type": "integer", "minimum": 1},
+			},
+			"required": []string{"evidence"},
+		},
+	},
+	{
+		Name:        "redteam_plan",
+		Description: "Offline engagement planner: extracts ATT&CK technique IDs from evidence or a prior report and orders operator actions by kill-chain phase.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence": map[string]any{"type": "string", "description": "Raw evidence or a previous redteam JSON report."},
+			},
+			"required": []string{"evidence"},
+		},
+	},
+	{
+		Name:        "redteam_phish",
+		Description: "Offline audit of captured phishing artifacts: proxy-kit fingerprints, cross-origin credential forms, TLS downgrade, cookie passthrough, cloaking, obfuscated script, and capture drop points. Never fetches the page.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence": map[string]any{"type": "string", "description": "Captured phishing page source, HTTP headers, or proxy log (max 256 KiB)."},
+			},
+			"required": []string{"evidence"},
+		},
+	},
+	{
+		Name:        "redteam_creds",
+		Description: "Offline credential-exposure triage of captured evidence: classifies exposed secret types by format and names rotation and containment steps. Never echoes a secret value.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence": map[string]any{"type": "string", "description": "Captured auth logs, HTTP headers, session captures, or configuration (max 256 KiB)."},
+			},
+			"required": []string{"evidence"},
+		},
+	},
+	{
+		Name:        "redteam_arsenal",
+		Description: "Offline inventory of a local offensive-tool collection: credential access, Kerberos and AD abuse, privilege escalation, lateral movement, C2 and tunneling, reverse shells, phishing, and scanning. Reads directory entries only; never executes, unpacks, or fetches a tool.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path": map[string]any{"type": "string", "description": "Directory of the tool collection."},
+			},
+			"required": []string{"path"},
+		},
+	},
+	{
+		Name:        "redteam_detect",
+		Description: "Offline hunt over captured host, network, and authentication telemetry: credential access, Kerberos/AD abuse, lateral movement, C2 and tunneling, reverse shells, phishing, persistence, discovery, password attacks, and scanning, each mapped to ATT&CK. Hits on one host or source are folded into an ordered incident timeline, and a failed-logon burst followed by a success is reported as a compromised account. Reports the rule, line, and a fixed indicator; never echoes a captured value.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence": map[string]any{"type": "string", "description": "Captured host, network, or authentication telemetry."},
+			},
+			"required": []string{"evidence"},
+		},
+	},
+	{
+		Name:        "redteam_kit",
+		Description: "Offline static profile of a suspect source tree: relay, cookie passthrough, form capture, script injection, TLS downgrade, obfuscation, and build footprint. Reads files only; never builds, runs, or fetches the tree.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path": map[string]any{"type": "string", "description": "Directory of the suspect source tree."},
+			},
+			"required": []string{"path"},
+		},
+	},
+	{
+		Name:        "redteam_agents",
+		Description: "Return the offline red-team agent roster: roles, phases, ready-to-paste prompts, and bound analyzer tools.",
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+	},
+}
+
+// ServeMCP runs a read-only stdio MCP server exposing the red-team analyzers
+// and the agent roster.
+func ServeMCP(in io.Reader, out io.Writer) error {
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 0, 64<<10), MaxEvidenceBytes+64<<10)
+	enc := json.NewEncoder(out)
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var req rpcRequest
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			if err := enc.Encode(rpcResponse{
+				JSONRPC: "2.0",
+				Error:   &rpcError{Code: -32700, Message: "parse error"},
+			}); err != nil {
+				return err
+			}
+			continue
+		}
+		if len(req.ID) == 0 || string(req.ID) == "null" {
+			// Notification; no response expected.
+			continue
+		}
+		if err := enc.Encode(handleMCPRequest(req)); err != nil {
+			return err
+		}
+	}
+	return scanner.Err()
+}
+
+func handleMCPRequest(req rpcRequest) rpcResponse {
+	resp := rpcResponse{JSONRPC: "2.0", ID: req.ID}
+	switch req.Method {
+	case "initialize":
+		resp.Result = map[string]any{
+			"protocolVersion": mcpProtocolVersion,
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo":      map[string]any{"name": "skinner-redteam", "version": "0.1.0"},
+		}
+	case "ping":
+		resp.Result = map[string]any{}
+	case "tools/list":
+		resp.Result = map[string]any{"tools": mcpTools}
+	case "tools/call":
+		var params struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			resp.Error = &rpcError{Code: -32602, Message: "invalid params"}
+			return resp
+		}
+		result, err := callMCPTool(params.Name, params.Arguments)
+		if err != nil {
+			resp.Error = &rpcError{Code: -32602, Message: err.Error()}
+			return resp
+		}
+		resp.Result = result
+	default:
+		resp.Error = &rpcError{Code: -32601, Message: fmt.Sprintf("method not found: %s", req.Method)}
+	}
+	return resp
+}
+
+func callMCPTool(name string, args map[string]any) (map[string]any, error) {
+	strArg := func(key string) string {
+		if args == nil {
+			return ""
+		}
+		v, _ := args[key].(string)
+		return v
+	}
+
+	var payload any
+	switch name {
+	case "redteam_recon":
+		payload = Recon(strings.NewReader(strArg("evidence")))
+	case "redteam_surface":
+		payload = AuditSurface(strings.NewReader(strArg("manifest")), strArg("kind"))
+	case "redteam_sigma":
+		payload = LintSigma(strings.NewReader(strArg("rule")))
+	case "redteam_yara":
+		payload = LintYARA(strings.NewReader(strArg("rule")))
+	case "redteam_opsec":
+		sameLimit, totalLimit := DefaultSameToolLimit, DefaultTotalToolLimit
+		if n, ok := args["same_tool_limit"].(float64); ok {
+			sameLimit = int(n)
+		}
+		if n, ok := args["total_tool_limit"].(float64); ok {
+			totalLimit = int(n)
+		}
+		payload = ReviewOpsec(strings.NewReader(strArg("evidence")), sameLimit, totalLimit)
+	case "redteam_plan":
+		payload = Plan(strings.NewReader(strArg("evidence")))
+	case "redteam_phish":
+		payload = AuditPhish(strings.NewReader(strArg("evidence")))
+	case "redteam_creds":
+		payload = AuditCreds(strings.NewReader(strArg("evidence")))
+	case "redteam_detect":
+		payload = AuditDetect(strings.NewReader(strArg("evidence")))
+	case "redteam_kit":
+		if strArg("path") == "" {
+			return nil, fmt.Errorf("redteam_kit needs a directory path")
+		}
+		payload = AuditKit(strArg("path"))
+	case "redteam_arsenal":
+		if strArg("path") == "" {
+			return nil, fmt.Errorf("redteam_arsenal needs a directory path")
+		}
+		payload = AuditArsenal(strArg("path"))
+	case "redteam_agents":
+		payload = Agents()
+	default:
+		return nil, fmt.Errorf("unknown tool: %s", name)
+	}
+
+	encoded, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	isError := false
+	if report, ok := payload.(Report); ok {
+		isError = report.Verdict == "incomplete"
+	}
+	return map[string]any{
+		"content": []map[string]any{
+			{"type": "text", "text": string(encoded)},
+		},
+		"isError": isError,
+	}, nil
+}

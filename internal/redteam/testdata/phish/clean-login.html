@@ -1,0 +1,13 @@
+HTTP/2 200 OK
+host: accounts.example.test
+strict-transport-security: max-age=31536000; includeSubDomains
+set-cookie: sid=synthetic; Secure; HttpOnly; SameSite=Strict
+content-type: text/html
+
+<html><head>
+<link rel="canonical" href="https://accounts.example.test/login">
+</head><body>
+<form method="post" action="https://accounts.example.test/session">
+<input type="password" name="passcode">
+</form>
+</body></html>
