@@ -1,0 +1,24 @@
+/bin/
+/skinner
+*.exe
+*.exe~
+.env
+config.local.toml
+dist/
+coverage.out
+
+npm/vendor/
+
+# Local SQLite artifacts (session/test databases and WAL sidecars)
+*.db
+*.db-shm
+*.db-wal
+
+# Go test binaries
+*.test
+
+# Disposable local checkouts
+.tmp/
+
+# npm launcher dependencies
+npm/node_modules/
