@@ -18,24 +18,25 @@ var companionPalette = map[rune]color.Color{
 	'o': lipgloss.Color("#151218"),
 }
 
+// Keep every layer of the full silhouette, including the stepped crown and teeth.
 var composerSkull = []string{
-	"....LYYYYYYL....",
-	"...LYYYYYYYYL...",
-	"..vrrrrrrrrrrv..",
-	"LYYYYYYYYYYYYYYL",
-	"...bEooEEooEb...",
-	"...bEooEEooEb...",
-	"....bEEEEEEb....",
-	".....EbEEbE.....",
+	"....LYYYYL....",
+	"...LYYYYYYL...",
+	"..vrrrrrrrrv..",
+	"LYYYYYYYYYYYYL",
+	"..bEooEEooEb..",
+	"..bEooEEooEb..",
+	"...bEEEEEEb...",
+	"....EbEEbE....",
 }
 
 var shortSkull = []string{
-	"....LYYYYYYL....",
-	"...LYYYYYYYYL...",
-	"..vrrrrrrrrrrv..",
-	"LYYYYYYYYYYYYYYL",
-	"..bEEooEEooEEb..",
-	"...bEEEEEEEEb...",
+	"....LYYYYL....",
+	"...LYYYYYYL...",
+	"..vrrrrrrrrv..",
+	"LYYYYYYYYYYYYL",
+	"..bEooEEooEb..",
+	"...bEEEEEEb...",
 }
 
 var miniSkull = []string{
