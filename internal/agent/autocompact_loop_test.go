@@ -393,20 +393,7 @@ func TestOverflowRecoveryWithoutAutoCompactFallsBackToTruncation(t *testing.T) {
 func TestAutoCompactionUsesOrchestratorModelAndProvider(t *testing.T) {
 	subProv := &overflowProvider{text: "sub"}
 	orchProv := &overflowProvider{text: "orch"}
-	reg := provider.NewRegistry()
-	reg.Register(subProv)
-	reg.Register(orchProv)
-	if err := reg.Switch("overflow-fake"); err != nil {
-		t.Fatal(err)
-	}
 
-	// Register distinct names so Registry.Get resolves OrchestratorProvider.
-	type namedProv struct {
-		*overflowProvider
-		n string
-	}
-	_ = subProv
-	// Use a dedicated wrapper provider for the orchestrator slot.
 	sess := autoCompactSession(100, 3)
 	sess.SetModel("small-worker-model")
 
