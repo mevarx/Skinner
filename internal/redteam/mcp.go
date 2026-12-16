@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/mevarx/Skinner/internal/version"
 )
 
 const mcpProtocolVersion = "2024-11-05"
@@ -266,7 +268,7 @@ func handleMCPRequest(req rpcRequest) rpcResponse {
 		resp.Result = map[string]any{
 			"protocolVersion": mcpProtocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "skinner-redteam", "version": "0.1.0"},
+			"serverInfo":      map[string]any{"name": "skinner-redteam", "version": version.Version},
 		}
 	case "ping":
 		resp.Result = map[string]any{}
