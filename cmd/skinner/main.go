@@ -24,6 +24,7 @@ import (
 	"github.com/mevarx/Skinner/internal/mcp"
 	"github.com/mevarx/Skinner/internal/provider"
 	"github.com/mevarx/Skinner/internal/redteam"
+	"github.com/mevarx/Skinner/internal/sandbox"
 	"github.com/mevarx/Skinner/internal/session"
 	"github.com/mevarx/Skinner/internal/tools"
 	"github.com/mevarx/Skinner/internal/tui"
@@ -145,6 +146,7 @@ func newRootCommand() *cobra.Command {
 	rootCmd.AddCommand(newAuthCommand())
 	rootCmd.AddCommand(newSecurityCommand())
 	rootCmd.AddCommand(newRedTeamCommand())
+	rootCmd.AddCommand(newSandboxCommand())
 
 	logsCmd := &cobra.Command{
 		Use:   "logs",
@@ -508,6 +510,20 @@ func runAgent(cmd *cobra.Command, args []string) error {
 
 	scratchpadStore := tools.NewScratchpadStore()
 	toolRegistry.Register(&tools.ScratchpadTool{Store: scratchpadStore})
+
+	sandboxTimeout := time.Duration(cfg.Sandbox.TimeoutSeconds) * time.Second
+	if sandboxTimeout <= 0 {
+		sandboxTimeout = sandbox.DefaultTimeout
+	}
+	toolRegistry.Register(&sandbox.ExecTool{
+		WorkspaceRoot:    workspaceRoot,
+		Image:            cfg.Sandbox.Image,
+		Memory:           cfg.Sandbox.Memory,
+		CPUs:             cfg.Sandbox.CPUs,
+		PIDs:             cfg.Sandbox.PIDs,
+		Timeout:          sandboxTimeout,
+		SensitiveMatcher: sensitiveMatcher,
+	})
 	if sess.Scratchpad() != "" {
 		_ = scratchpadStore.Set(sess.Scratchpad())
 	}

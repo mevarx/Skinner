@@ -22,6 +22,7 @@ type Config struct {
 	Permissions PermissionsConfig `toml:"permissions"`
 	Session     SessionConfig     `toml:"session"`
 	Tools       ToolsConfig       `toml:"tools"`
+	Sandbox     SandboxConfig     `toml:"sandbox"`
 	Context     ContextConfig     `toml:"context"`
 	TUI         TUIConfig         `toml:"tui"`
 	MCP         MCPConfig         `toml:"mcp"`
@@ -176,6 +177,17 @@ type MCPServerConfig struct {
 type SessionConfig struct {
 	// Persist controls whether conversations are written to the SQLite store.
 	Persist bool `toml:"persist"`
+}
+
+// SandboxConfig controls the disposable container sandbox. The image must
+// already exist locally; the sandbox never pulls one. Empty values use the
+// safe defaults in internal/sandbox.
+type SandboxConfig struct {
+	Image          string `toml:"image"`
+	Memory         string `toml:"memory"`
+	CPUs           string `toml:"cpus"`
+	PIDs           int    `toml:"pids"`
+	TimeoutSeconds int    `toml:"timeout_seconds"`
 }
 
 type ToolsConfig struct {
@@ -379,6 +391,13 @@ func DefaultConfig() Config {
 			SmoothStreaming: false,
 			ActiveTheme:     TUIDefaultTheme,
 			Transparent:     false,
+		},
+		Sandbox: SandboxConfig{
+			Image:          "",
+			Memory:         "512m",
+			CPUs:           "1",
+			PIDs:           128,
+			TimeoutSeconds: 60,
 		},
 		Tools: ToolsConfig{
 			Shell: ShellConfig{

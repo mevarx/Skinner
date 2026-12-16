@@ -770,3 +770,24 @@ func TestConfig_TUIMotionValues(t *testing.T) {
 		})
 	}
 }
+
+func TestConfig_SandboxDefaultsAndRoundTrip(t *testing.T) {
+	cfg := DefaultConfig()
+	if cfg.Sandbox.Memory != "512m" || cfg.Sandbox.PIDs != 128 || cfg.Sandbox.TimeoutSeconds != 60 {
+		t.Fatalf("unsafe sandbox defaults: %+v", cfg.Sandbox)
+	}
+	cfg.Sandbox.Image = "python:3.12-slim"
+	cfg.Sandbox.Memory = "256m"
+	cfg.Sandbox.TimeoutSeconds = 30
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := SaveToPath(cfg, path); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Sandbox.Image != "python:3.12-slim" || loaded.Sandbox.Memory != "256m" || loaded.Sandbox.TimeoutSeconds != 30 {
+		t.Fatalf("sandbox config did not round-trip: %+v", loaded.Sandbox)
+	}
+}
