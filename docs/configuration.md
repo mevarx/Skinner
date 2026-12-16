@@ -19,6 +19,7 @@ The **Added** column names the release that introduced a key (`v0.7.5`, `v0.8.0`
 - [`[session]`](#session)
 - [`[tools]`](#tools)
 - [`[tools.shell]`](#toolsshell)
+- [`[sandbox]`](#sandbox)
 - [`[context]`](#context)
 - [`[tui]`](#tui)
 - [`[hooks]`](#hooks)
@@ -185,9 +186,11 @@ because custom configuration is checked first.
 | `dangerous_tools` | list of strings | `[]` | v0.8.0 | Tool names always classified dangerous, on top of the built-in classifier rules (`internal/tools/danger.go`). In `yolo` mode these calls are refused; in `normal` mode the prompt shows the danger warning. |
 
 Tool names are the registered names: `file_read`, `code_search`, `plan`,
-`scratchpad`, `file_write`, `file_patch`, `shell_exec`, and `mcp_<server>_<tool>`
-for MCP tools. Approving `shell_exec` is the same as handing the agent your
-terminal; see [SECURITY.md](SECURITY.md).
+`scratchpad`, `file_write`, `file_patch`, `shell_exec`, `sandbox_exec`, and
+`mcp_<server>_<tool>` for MCP tools. Approving `shell_exec` is the same as
+handing the agent your terminal; see [SECURITY.md](SECURITY.md). `sandbox_exec`
+is always approval-gated, is never read-only, and cannot run until
+`[sandbox] image` names an image that already exists locally.
 
 Session grants (`a` in the approval prompt) are remembered in memory keyed by
 session, tool, action, directory and a grant key — the command string for shell
@@ -255,6 +258,44 @@ Built-in scrub patterns: `*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`,
 `*_PASSWD`, `*_KEY`, `*_ACCESS_KEY`, `*_PRIVATE_KEY`, `*_CREDENTIALS`. Essential
 variables (`PATH`, `HOME`, `USERPROFILE`, `SystemRoot`, `TEMP`, `COMSPEC`,
 `PATHEXT`, `LC_*`, …) always survive.
+
+## `[sandbox]`
+
+The sandbox is a separate execution surface from `shell_exec`: one command runs
+in a disposable Docker or Podman container with no network, all capabilities
+dropped, `no-new-privileges`, a non-root user, a read-only root filesystem,
+bounded memory/CPU/PIDs, and a temporary copy of the workspace. Images are
+inspected locally and are never pulled. `sandbox_exec` is always
+approval-gated and not read-only; it is not exposed by the read-only MCP
+server.
+
+| Key | Type | Default | Added | Meaning |
+| :-- | :-- | :-- | :-- | :-- |
+| `image` | string | `""` | Unreleased | Image that must already exist locally, for example `python:3.12-slim`. Empty means `sandbox_exec` refuses until the model supplies `image` per call. Plain `image[:tag]` or `image@digest` only. |
+| `memory` | string | `"512m"` | Unreleased | Container memory limit, `16m`–`8g`. `--memory-swap` is set to the same value. |
+| `cpus` | string | `"1"` | Unreleased | CPU limit, `0.1`–`8`. |
+| `pids` | int | `128` | Unreleased | PID limit, `16`–`4096`. |
+| `timeout_seconds` | int | `60` | Unreleased | Wall-clock limit per run, `1`–`600`. A timeout force-removes the container. |
+
+Invalid values fail closed when the sandbox is used. `skinner sandbox check`
+reports backend and local-image availability without pulling; `skinner sandbox
+plan` prints the exact invocation without a backend; `skinner sandbox run`
+requires `--approve`:
+
+```sh
+skinner sandbox check --image alpine:3.20
+skinner sandbox plan --image alpine:3.20 -- sh -c 'id; uname -a'
+skinner sandbox run --image alpine:3.20 --approve -- sh -c 'id; uname -a'
+```
+
+The workspace is copied into a temporary directory, excluding symlinks,
+VCS metadata, and paths blocked by `.skinnerignore`/`.gitignore` or the
+sensitive-file patterns, with a 5,000-file / 64 MiB cap and a 16 MiB per-file
+cap. The model tool additionally applies `[permissions] sensitive_patterns`. The
+copy is mounted at `/workspace` and deleted afterwards. The container client
+receives only a small allowlisted environment (PATH, home/temp variables, and
+Docker/Podman client settings); application secrets and proxy variables are
+not forwarded. Container isolation is defense-in-depth, not a VM boundary.
 
 ## `[context]`
 
@@ -342,7 +383,7 @@ the in-app picker (`Ctrl+T`).
 | `--tui` | bool | `true` | v0.7.5 | Rich TUI; `--tui=false` selects the plain terminal REPL. `--headless` wins over it. |
 | `--new` | bool | `false` | v0.7.5 | Start a new session instead of auto-resuming. |
 | `--session` | string | `""` | v0.7.5 | Resume a specific session by ID (wins over workspace scoping; creates it if missing). |
-| `--persona` | string | `""` | — | Run as a named red-team persona (`recon`, `surface`, `detection`, `phishing`, `kit`, `arsenal`, `creds`, `opsec`, `exploit`, `scribe`; see [redteam.md](redteam.md)). |
+| `--persona` | string | `""` | — | Run as a named red-team persona (`recon`, `surface`, `detection`, `phishing`, `kit`, `arsenal`, `creds`, `opsec`, `exploit`, `verifier`, `scribe`; see [redteam.md](redteam.md)). |
 | `--orchestrate` | bool | `false` | — | Enable multi-provider subagent orchestration (`delegate_subagent`, `delegate_parallel`) at startup. |
 | `--prompt-profile` | string | `general` | — | Primary agent prompt profile (`general` or `lean`). |
 | `--headless` | bool | `false` | v0.7.5 | Drive the agent over a JSONL protocol on stdin/stdout; no TUI, no prompts. |
@@ -372,7 +413,8 @@ the in-app picker (`Ctrl+T`).
 | `skinner provider add <name>` | `--base-url`, `--api-key-env`, `--model` (strings) | Add a custom OpenAI-compatible endpoint (writes `[provider.custom.<name>]`). |
 | `skinner provider list` / `skinner provider remove <name>` | — | List or remove custom endpoints. |
 | `skinner auth copilot` | `--client-id` (string, required); `--timeout` (duration, default `10m`) | GitHub Copilot OAuth device flow; saves the token file. |
-| `skinner redteam <subcommand>` | `--kind` (`surface`), `--path` (`detect`, `kit`, `arsenal`), `--same-tool-limit` / `--total-tool-limit` (`opsec`) | Run the 11 offline red-team analyzers (`recon`, `surface`, `detect`, `sigma`, `yara`, `phish`, `kit`, `arsenal`, `creds`, `opsec`, `plan`), inspect `agents` / `agent <name>` / `delegation`, or launch the read-only `mcp` server. See [redteam.md](redteam.md). |
+| `skinner redteam <subcommand>` | `--kind` (`surface`, `workflow`), `--path` (`detect`, `kit`, `arsenal`, `codescan`, `artifacts`), `--extensions` / `--max-files` / `--max-hits` (`codescan`), `--manifest` / `--root` (`artifacts`), `--template` (`opplan`), `--same-tool-limit` / `--total-tool-limit` (`opsec`) | Run the 16 offline red-team analyzers (`recon`, `surface`, `detect`, `sigma`, `yara`, `phish`, `kit`, `arsenal`, `creds`, `opsec`, `plan`, `gate`, `workflow`, `opplan`, `codescan`, `artifacts`), inspect `agents` / `agent <name>` / `delegation`, or launch the read-only `mcp` server. See [redteam.md](redteam.md). |
+| `skinner sandbox <check\|plan\|run>` | `--backend` (`auto`, `docker`, `podman`), `--image` (required for `plan`/`run`), `--workspace`, `--memory`, `--cpus`, `--pids`, `--timeout`; `--approve` (`run`) | Check local backend/image availability without pulling, print the exact isolated invocation, or execute one command in a disposable sandbox. See [redteam.md](redteam.md#lab-validation-sandbox). |
 | `skinner security <subcommand>` | `--same-tool-limit` / `--total-tool-limit` (`monitor`) | Run offline security checks (`headers`, `cookies`, `inventory`, `monitor`) over stdin without starting a session or model. |
 
 ## Environment variables
@@ -470,6 +512,13 @@ timeout_seconds = 30
 max_output_bytes = 1048576
 redact_secrets = true                # shell output only; transcript redaction stays on
 env_scrub = ["MY_GATEWAY_KEY", "TEAM_*_CREDENTIALS"]
+
+[sandbox]
+image = ""                           # must already exist locally; never pulled
+memory = "512m"                      # 16m-8g
+cpus = "1"                           # 0.1-8
+pids = 128                           # 16-4096
+timeout_seconds = 60                 # 1-600
 
 [context]
 auto_compact = true

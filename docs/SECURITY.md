@@ -1,10 +1,43 @@
 # Security notes
 
-Skinner is an offensive-security (offsec) AI agent harness: its 11 red-team analyzers (`skinner redteam`), offline HTTP/inventory/trace checks (`skinner security`), and read-only MCP server (`skinner redteam mcp`) all operate offline over bounded inputs without touching the network or echoing secret values (see [redteam.md](redteam.md)).
+Skinner is an offensive-security (offsec) AI agent harness: its 16 red-team analyzers (`skinner redteam`), offline HTTP/inventory/trace checks (`skinner security`), and read-only MCP server (`skinner redteam mcp`) all operate offline over bounded inputs without touching the network or echoing secret values (see [redteam.md](redteam.md)). The separate container sandbox (`skinner sandbox`, `sandbox_exec`) is the only execution surface: it is approval-gated, never read-only, never exposed over MCP, and runs with no network over a disposable workspace copy.
 
 This file records the harness's own security posture — specifically dependency-related security decisions that reviewers and future
 maintainers must not silently reverse. It documents risks that are **accepted**, and
 the dependencies that were **removed** rather than accepted or bumped.
+
+## Disposable container sandbox
+
+`skinner sandbox` and the model-facing `sandbox_exec` tool are the only
+execution surfaces that start a container. They are fail-closed and constrained
+by construction:
+
+- The backend is resolved locally (`docker` or `podman` on `PATH`); the image is
+  checked with `image inspect` and is never pulled (`--pull=never`). A missing
+  backend or image refuses the run before any container starts.
+- Every run fixes `--network none`, `--cap-drop ALL`,
+  `--security-opt no-new-privileges`, a non-root numeric user, a read-only root
+  filesystem, a bounded `/tmp` tmpfs, memory/CPU/PID limits, and
+  `--log-driver none`.
+- The host workspace is copied into a temporary directory, excluding symlinks,
+  VCS metadata, ignored paths, and sensitive files (the same policy the file
+  tools enforce), with file-count and byte caps. Only that copy is mounted, as
+  `/workspace`, and it is deleted after the run. Timeouts and cancellation
+  force-remove the container by name.
+- The container client receives a small allowlisted environment (PATH,
+  home/temp, Docker/Podman client settings). Application secrets, proxy
+  variables, and provider keys are not forwarded.
+- `sandbox_exec` requires approval, is never read-only, fixes the workspace to
+  the session root, cannot add mounts/capabilities/environment variables, and
+  is not registered in the read-only MCP server. The CLI `run` path requires
+  `--approve`; `plan` performs no execution.
+
+Limits that remain accepted: container isolation is defense-in-depth, not a
+virtual-machine boundary; a local container daemon is root-equivalent on the
+host, so only run images and daemons you trust; and command output may contain
+sensitive values produced inside the sandbox, so it is capped and
+credential-shaped output is redacted before it reaches the transcript; treat
+it as evidence rather than pasted into reports.
 
 ## Vulnerability tracking
 

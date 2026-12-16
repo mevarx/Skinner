@@ -23,7 +23,7 @@ the hook contract see [hooks.md](hooks.md); for the threat model see
 
 | Package | Responsibility |
 | :-- | :-- |
-| `cmd/skinner` | Cobra CLI: flags (`--persona`, `--orchestrate`, `--headless`, `--policy`, `--yolo`), subcommands (`redteam`, `security`, `doctor`, `logs`, `mcp`, `provider`, `auth`, `session`), wiring of config → providers → tools → hooks → loop → front-end; headless JSONL protocol; session-lifecycle hook firing. |
+| `cmd/skinner` | Cobra CLI: flags (`--persona`, `--orchestrate`, `--headless`, `--policy`, `--yolo`), subcommands (`redteam`, `sandbox`, `security`, `doctor`, `logs`, `mcp`, `provider`, `auth`, `session`), wiring of config → providers → tools → hooks → loop → front-end; headless JSONL protocol; session-lifecycle hook firing. |
 | `internal/agent` | The engine: turn lifecycle, queued-turn dispatch, multi-provider subagent orchestration (`orchestrator.go`, `WorkerPersonas`), provider rounds, steering, tool batches, loop guard, context budget/truncation/repair/anchored compaction, hook wiring, prompt assembly, slash-command registry, turn metrics, debounced persistence. |
 | `internal/config` | Platform directories, TOML loading with strict key checking, defaults, base-URL validation, theme-name and permission-mode validation, hook-config normalization, secret-env enumeration. |
 | `internal/eval` | Deterministic, network-free evaluation harness that scripts a provider to exercise tool dispatch, approvals, truncation, compaction and workspace-scoped resume (`make eval`). |
@@ -33,7 +33,8 @@ the hook contract see [hooks.md](hooks.md); for the threat model see
 | `internal/offense` | Inert Go catalog of offensive-tool capabilities and defender observables used by `redteam_arsenal` (no executable capability). |
 | `internal/provider` | Provider implementations and thread-safe registry: OpenAI-compatible gateway proxy (`20` built-ins + custom), native Anthropic, GitHub Copilot, local Ollama, live `PingProvider` diagnostics, `ConfigurableProvider` live updates, retry transport, context-window table. |
 | `internal/pubsub` | generic event bus: `Broker[T]` with lossy, must-deliver and coalescing delivery classes; typed wire vocabulary for process boundaries. |
-| `internal/redteam` | 10 red-team personas (`--persona`), 11 deterministic offline analyzers (`recon`, `surface`, `detect`, `sigma`, `yara`, `phish`, `kit`, `arsenal`, `creds`, `opsec`, `plan`), entity timeline correlation, native `ReadOnly() bool` tool registration, and the read-only stdio MCP server (`skinner redteam mcp`). |
+| `internal/redteam` | 11 red-team personas (`--persona`), 16 deterministic offline analyzers (`recon`, `surface`, `detect`, `sigma`, `yara`, `phish`, `kit`, `arsenal`, `creds`, `opsec`, `plan`, `gate`, `workflow`, `opplan`, `codescan`, `artifacts`), entity timeline correlation, OPPLAN tracking, source-to-sink prefiltration, artifact digest verification, native `ReadOnly() bool` tool registration, and the read-only stdio MCP server (`skinner redteam mcp`). |
+| `internal/sandbox` | Fail-closed disposable container sandbox: Docker/Podman resolution without pulls, local-only image inspection, exact-argv `run` isolation invariants (no network, all capabilities dropped, `no-new-privileges`, non-root, read-only root, memory/CPU/PID limits), bounded workspace copy, timeout cleanup, and the approval-gated, non-read-only `sandbox_exec` tool. |
 | `internal/safetext` | Strips ANSI escapes and control characters from untrusted model/tool text before it reaches a terminal. |
 | `internal/session` | SQLite session store (WAL, owner-only files), workspace-scoped resume queries, summary-anchor replay, transcript export and tool-argument redaction. |
 | `internal/tools` | Tool registry and the seven built-ins, path confinement and sensitive-file/hardlink checks, shell execution, diff previews, the permission service (modes, danger classification, keyed grants, first-answer-wins), per-call hook approvals, secret redaction. |
@@ -47,7 +48,7 @@ Anthropic, Copilot, and any custom endpoints) without blocking on network probes
 opens the session store unless `[session] persist = false`, resolves the
 workspace, resumes a session, builds the shared hook runner (`session_hooks.go`)
 and fires `SessionStart` now / `SessionEnd` on every exit path, registers the
-seven built-in tools and every MCP tool, constructs one `AgentLoop`, and hands
+seven built-in tools, the approval-gated `sandbox_exec` container tool, and every MCP tool, constructs one `AgentLoop`, and hands
 it to the selected front-end. `--headless` wins over `--tui` so a machine-driven
 process never opens a TUI. `--yolo` overrides `[permissions] mode` for the run.
 It also implements the maintenance subcommands, which operate on config or the
@@ -507,10 +508,10 @@ orchestration via `/orchestrate` or `--orchestrate` registers `delegate_subagent
 `read_only` or `full` tool scope) and `delegate_parallel` (concurrent fan-out,
 bounded to 1–6 workers) and injects orchestration guidance into the system
 prompt. When a red-team persona is active (or `WorkerPersonas` is populated),
-delegated `role` names matching the 10-role roster (`recon`, `surface`,
-`detection`, `phishing`, `kit`, `arsenal`, `creds`, `opsec`, `exploit`, `scribe`)
-automatically receive that role's persona, and `read_only` workers retain all
-tools implementing `ReadOnly() bool` (including all 11 red-team analyzers) while
+delegated `role` names matching the 11-role roster (`recon`, `surface`,
+`detection`, `phishing`, `kit`, `arsenal`, `creds`, `opsec`, `exploit`, `verifier`,
+`scribe`) automatically receive that role's persona, and `read_only` workers retain all
+tools implementing `ReadOnly() bool` (including all 16 red-team analyzers) while
 dropping delegation tools. Subagent tool calls, text deltas, token counts, and completion summaries
 stream over `EventSubagentUpdate` to the TUI's `orchestration.go` topology bar,
 sidebar tree, skull activity indicator, and `Ctrl+A` read-only inspector.
@@ -611,6 +612,28 @@ output last-wins). `internal/agent/loop_hooks.go` wires tool/turn/permission/
 compaction events into the loop's existing seams; `cmd/skinner/session_hooks.go`
 fires `SessionStart`/`SessionEnd`. The full contract — events, wire format,
 aggregation, security invariant and TOML examples — is [hooks.md](hooks.md).
+
+### Disposable sandbox
+
+`internal/sandbox` runs one command in a disposable Docker or Podman container
+for lab-only proof work. It resolves the backend on `PATH`, inspects the image
+locally, and refuses to continue when either is missing; it never pulls. The
+`run` argv fixes the isolation contract: `--network none`, `--cap-drop ALL`,
+`--security-opt no-new-privileges`, a non-root numeric user, a read-only root
+filesystem with a bounded `/tmp` tmpfs, memory/CPU/PID limits, `--pull=never`,
+and `--log-driver none`. The host workspace is copied into a temporary
+directory (bounded file count and bytes; symlinks, VCS metadata, ignored
+paths, and sensitive files skipped), mounted as `/workspace`, and deleted when
+the run ends. A timeout or
+cancellation force-removes the container by name.
+
+The model-facing `sandbox_exec` tool fixes the workspace to the session root,
+accepts no mounts, network, capabilities, or environment variables, returns
+capped output, and is always approval-gated (`ReadOnly` is false). It is not
+registered in the read-only MCP server. The CLI (`skinner sandbox check`,
+`plan`, `run`) uses the same engine; `plan` works without a backend, and `run`
+requires `--approve`. Container isolation is defense-in-depth, not a VM
+boundary.
 
 ## Context management
 

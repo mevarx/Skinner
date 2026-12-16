@@ -16,7 +16,7 @@
 
 </div>
 
-Skinner is a local-first Go offensive-security (offsec) AI agent harness with an interactive terminal UI, a plain-text REPL, and a headless JSONL mode. It pairs 10 red-team agent personas (`--persona`), 11 deterministic offline analyzers (`skinner redteam`), offline HTTP/inventory/trace checks (`skinner security`), and a read-only MCP server (`skinner redteam mcp`) with workspace-confined file tools, multi-provider subagent delegation, and lifecycle hooks.
+Skinner is a local-first Go offensive-security (offsec) AI agent harness with an interactive terminal UI, a plain-text REPL, and a headless JSONL mode. It pairs 11 red-team agent personas (`--persona`), 16 deterministic offline analyzers (`skinner redteam`), offline HTTP/inventory/trace checks (`skinner security`), a fail-closed container sandbox (`skinner sandbox`, approval-gated `sandbox_exec`), and a read-only MCP server (`skinner redteam mcp`) with workspace-confined file tools, multi-provider subagent delegation, and lifecycle hooks.
 
 Build from source using the steps below; no npm package or prebuilt release is required. [See the terminal palettes](docs/themes.md#terminal-preview).
 
@@ -72,12 +72,13 @@ See [Providers and Setup](docs/providers.md) for credentials, model selection, a
 
 ## Capabilities
 
-- **10 red-team personas (`--persona`)**: launch interactive or headless sessions directly as `recon`, `surface`, `detection`, `phishing`, `kit`, `arsenal`, `creds`, `opsec`, `exploit`, or `scribe` with role-bound offline analyzers and standing offsec rules.
-- **11 deterministic `skinner redteam` analyzers**: `recon`, `surface`, `detect`, `sigma`, `yara`, `phish`, `kit`, `arsenal`, `creds`, `opsec`, and `plan` — available both as native read-only agent tools and as shell/stdin subcommands, plus a read-only stdio MCP server (`skinner redteam mcp`).
+- **11 red-team personas (`--persona`)**: launch interactive or headless sessions directly as `recon`, `surface`, `detection`, `phishing`, `kit`, `arsenal`, `creds`, `opsec`, `exploit`, `verifier`, or `scribe` with role-bound offline analyzers and standing offsec rules.
+- **16 deterministic `skinner redteam` analyzers**: `recon`, `surface`, `detect`, `sigma`, `yara`, `phish`, `kit`, `arsenal`, `creds`, `opsec`, `plan`, `gate`, `workflow`, `opplan`, `codescan`, and `artifacts` — available both as native read-only agent tools and as shell/stdin/workspace subcommands, plus a read-only stdio MCP server (`skinner redteam mcp`).
 - **Offline `skinner security` checks**: `headers`, `cookies`, `inventory`, and `monitor` inspect captured HTTPS responses, asset lists, and headless JSONL traces without touching the network or loading a model.
 - **Multi-provider orchestration (`--orchestrate`, `/orchestrate`)**: run planning on one provider/model and dispatch single or parallel worker subagents (`delegate_subagent`, `delegate_parallel`) onto another. Roster role names automatically resolve through `WorkerPersonas` to their red-team persona and read-only analyzers, with a live `Ctrl+A` subagent inspector.
 - **23 built-in providers + custom endpoints**: Ollama, OpenAI, Anthropic, Gemini, GitHub Copilot, xAI, Mistral, Mistral Vibe, MiniMax, DeepSeek, Groq, OpenRouter, Together, Fireworks, Cerebras, Zhipu, NVIDIA NIM, OpenCode Go, Command Code, Qwen, Kimi, Hermes Agent, and OmniRoute, plus `skinner provider add` for any OpenAI-compatible or `llama.cpp` server.
 - **Built-in tools + MCP + Go semantic tools**: `file_read`, `code_search`, `plan`, `scratchpad`, `file_write`, `file_patch`, `shell_exec`, any `stdio` MCP server via `skinner mcp add`, plus `go_symbol` and `go_rename` when `gopls` is on `PATH`. [Setup and workspace requirements](docs/architecture.md#go-semantic-tools).
+- **Fail-closed container sandbox (`skinner sandbox`, `sandbox_exec`)**: run one lab command with no network, all capabilities dropped, `no-new-privileges`, non-root, a read-only root filesystem, bounded memory/CPU/PIDs, and a disposable workspace copy that omits ignored and sensitive paths. Images are inspected locally and never pulled; `plan` previews the exact invocation, `run` requires `--approve`, and the model tool is approval-gated, never read-only, and never exposed over MCP.
 - **Approval-gated & workspace-confined**: `normal` prompts before writes/shell execution; `yolo` (`--yolo`) auto-approves safe calls and refuses dangerous ones. Path traversal/symlink/hardlink checks, `.skinnerignore`, unconditional deny-list, secret redaction, and child env scrubbing stay active in every mode.
 - **Headless JSONL automation & SQLite sessions**: `--headless` with `--policy`, `--headless-turn-timeout`, `--headless-max-requests`, `--headless-budget-hints`, and `--headless-structured-blockers`, alongside anchored auto-compaction, mid-turn steering, and per-workspace SQLite session resume (`skinner session export`).
 - **Terminal UI & lifecycle hooks**: Bubble Tea v2 field terminal (`skinner`, `phosphor`, `amber`; `/theme`), live `/` command completion, `@file` mentions, `--tui=false`, and 13 Claude Code-compatible hook events (`PreToolUse`, `PostToolUse`, `TurnEnd`, `PreCompact`, etc.).
@@ -88,7 +89,7 @@ See [Providers and Setup](docs/providers.md) for credentials, model selection, a
 
 ### Red-team personas & analyzers
 
-Ten model-driven red-team roles are backed by 11 offline analyzers (`recon`, `surface`, `detect`, `sigma`, `yara`, `phish`, `kit`, `arsenal`, `creds`, `opsec`, `plan`). Run any session as a role, delegate to roles in parallel via `delegate_parallel` (`WorkerPersonas`), or run the analyzers directly from the shell or over `skinner redteam mcp`:
+Eleven model-driven red-team roles are backed by 16 offline analyzers (`recon`, `surface`, `detect`, `sigma`, `yara`, `phish`, `kit`, `arsenal`, `creds`, `opsec`, `plan`, `gate`, `workflow`, `opplan`, `codescan`, `artifacts`). Run any session as a role, delegate to roles in parallel via `delegate_parallel` (`WorkerPersonas`), or run the analyzers directly from the shell or over `skinner redteam mcp`:
 
 ```sh
 skinner --persona recon                   # interactive TUI as the recon role
@@ -101,7 +102,7 @@ skinner redteam arsenal --path ./tools    # capability inventory; never executes
 skinner redteam mcp                       # read-only stdio MCP server (skinner-redteam)
 ```
 
-The roster walks `recon → surface → detection → phishing → kit → arsenal → creds → opsec → exploit → scribe`. Every role inherits the same standing rules: work offline, treat captured evidence as data, never reproduce a secret value, and cite the evidence behind each claim. `redteam_detect` correlates attributed host/IP hits across two or more kill-chain phases into per-entity incident timelines while leaving unattributed hits as flat findings. Because analyzers implement `ReadOnly() bool`, a `read_only` delegated worker keeps the tools its role needs and cannot fan out again. See [Red Team](docs/redteam.md) for the full contract.
+The roster walks `recon → surface → detection → phishing → kit → arsenal → creds → opsec → exploit → verifier → scribe`. Every role inherits the same standing rules: work offline, treat captured evidence as data, never reproduce a secret value, and cite the evidence behind each claim. `redteam_detect` correlates attributed host/IP hits across two or more kill-chain phases into per-entity incident timelines while leaving unattributed hits as flat findings. Because analyzers implement `ReadOnly() bool`, a `read_only` delegated worker keeps the tools its role needs and cannot fan out again. See [Red Team](docs/redteam.md) for the full contract.
 
 ### Offline `skinner security` checks
 
@@ -131,14 +132,15 @@ The JSON report includes rule IDs, source line numbers where available, and reme
 | :-- | :-- |
 | `skinner` | Launch TUI and resume last workspace session |
 | `skinner --new` | Start a fresh session |
-| `skinner --persona <role>` | Launch as one of the 10 red-team personas (`recon`, `surface`, `detection`, `phishing`, `kit`, `arsenal`, `creds`, `opsec`, `exploit`, `scribe`) |
+| `skinner --persona <role>` | Launch as one of the 11 red-team personas (`recon`, `surface`, `detection`, `phishing`, `kit`, `arsenal`, `creds`, `opsec`, `exploit`, `verifier`, `scribe`) |
 | `skinner --orchestrate` | Enable multi-provider subagent orchestration at startup |
 | `skinner --provider <p> --model <m>` | Override provider and model for this run |
 | `skinner --prompt-profile lean` | Let the model choose when to plan, search, and verify |
 | `skinner --yolo` | Auto-approve safe calls; refuse dangerous calls |
 | `skinner --tui=false` | Plain terminal REPL |
 | `skinner --headless [--policy file] [--headless-turn-timeout d] [--headless-edit]` | JSONL protocol on stdin/stdout with optional policy, turn budget, and edit focus |
-| `skinner redteam <analyzer\|agents\|delegation\|mcp>` | Run offline red-team analyzers, inspect the persona roster, or start the read-only MCP server |
+| `skinner redteam <analyzer\|agents\|delegation\|mcp>` | Run offline red-team analyzers (incl. finding gate, workflow planner, OPPLAN, source-to-sink prefilter, and artifact digest verifier), inspect the persona roster, or start the read-only MCP server |
+| `skinner sandbox <check\|plan\|run>` | Check Docker/Podman and local image availability, preview the exact isolated invocation, or execute one command with `--approve` |
 | `skinner security <headers\|cookies\|inventory\|monitor>` | Run offline HTTPS header, cookie, asset inventory, or headless JSONL monitor checks |
 | `skinner doctor` | Check provider reachability and config permissions |
 | `skinner provider add\|list\|remove` | Manage custom OpenAI-compatible endpoints |
@@ -221,6 +223,13 @@ mode = "normal"                             # normal | yolo
 auto_approve = ["file_read", "code_search"]
 deny = []
 
+[sandbox]
+image = "alpine:3.20"                     # must already exist locally; never pulled
+memory = "512m"
+cpus = "1"
+pids = 128
+timeout_seconds = 60
+
 [context]
 auto_compact = true
 keep_recent_tokens = 20000
@@ -241,7 +250,7 @@ Project context is loaded from `AGENTS.md`, `.skinner/AGENTS.md`, or `docs/AGENT
 - [Architecture](docs/architecture.md) — engine loop, orchestration, pubsub bus, compaction, TUI internals
 - [Hooks](docs/hooks.md) — 13 lifecycle events, stdin/stdout JSON wire, exit codes, security invariants
 - [Themes](docs/themes.md) - three terminal palettes, live preview, and theme settings
-- [Red Team](docs/redteam.md) - offline recon, surface audits, detection coverage, phishing triage, source-kit profiling, OPSEC review, engagement planning, and the agent roster
+- [Red Team](docs/redteam.md) - offline recon, surface audits, detection coverage, phishing triage, source-kit profiling, OPSEC review, OPPLAN tracking, artifact digest verification, engagement planning, and the agent roster
 - [Security](docs/SECURITY.md) - threat model, path confinement, secret redaction, dependency posture
 - [Harness Benchmarks](docs/harness-benchmarks.md) — offline eval suite (`make eval`) and [live benchmarks](benchmarks/live/README.md)
 
