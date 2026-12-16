@@ -2,9 +2,13 @@ package redteam
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -240,12 +244,12 @@ func TestPlanOrdersByPhaseAndFlagsUnknown(t *testing.T) {
 
 func TestAgentsRoster(t *testing.T) {
 	agents := Agents()
-	if len(agents) != 10 {
-		t.Fatalf("expected 10 agents, got %d", len(agents))
+	if len(agents) != 11 {
+		t.Fatalf("expected 11 agents, got %d", len(agents))
 	}
 	expected := map[string]string{
 		"recon": "reconnaissance", "surface": "privilege-escalation", "detection": "defense-evasion",
-		"phishing": "initial-access", "kit": "resource-development", "arsenal": "resource-development", "creds": "credential-access", "opsec": "defense-evasion", "exploit": "execution", "scribe": "impact",
+		"phishing": "initial-access", "kit": "resource-development", "arsenal": "resource-development", "creds": "credential-access", "opsec": "defense-evasion", "exploit": "execution", "verifier": "impact", "scribe": "impact",
 	}
 	for _, a := range agents {
 		if a.Name == "" || a.Role == "" || len(a.System) < 200 || len(a.Task) < 20 || len(a.Tools) == 0 {
@@ -258,7 +262,7 @@ func TestAgentsRoster(t *testing.T) {
 			t.Fatalf("agent %q persona is missing the offline rule", a.Name)
 		}
 	}
-	if got := strings.Join(Chain(), ","); got != "recon,surface,detection,phishing,kit,arsenal,creds,opsec,exploit,scribe" {
+	if got := strings.Join(Chain(), ","); got != "recon,surface,detection,phishing,kit,arsenal,creds,opsec,exploit,verifier,scribe" {
 		t.Fatalf("unexpected chain: %s", got)
 	}
 	agents[0].Name = "mutated"
@@ -268,8 +272,8 @@ func TestAgentsRoster(t *testing.T) {
 	if _, ok := Lookup("Recon"); !ok {
 		t.Fatal("Lookup must be case-insensitive")
 	}
-	if len(PersonaMap()) != 10 {
-		t.Fatalf("expected 10 personas, got %d", len(PersonaMap()))
+	if len(PersonaMap()) != 11 {
+		t.Fatalf("expected 11 personas, got %d", len(PersonaMap()))
 	}
 	if task := ComposeTask(agentRoster[0], ""); !strings.Contains(task, "Deliver your output now") {
 		t.Fatalf("unexpected composed task: %s", task)
@@ -310,7 +314,7 @@ func TestRegisterTools(t *testing.T) {
 	if err := RegisterTools(registry, root); err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	for _, name := range []string{"redteam_recon", "redteam_surface", "redteam_sigma", "redteam_yara", "redteam_opsec", "redteam_plan", "redteam_phish", "redteam_detect", "redteam_kit", "redteam_arsenal", "redteam_creds", "redteam_agents"} {
+	for _, name := range []string{"redteam_recon", "redteam_surface", "redteam_sigma", "redteam_yara", "redteam_opsec", "redteam_plan", "redteam_phish", "redteam_detect", "redteam_kit", "redteam_arsenal", "redteam_creds", "redteam_gate", "redteam_workflow", "redteam_opplan", "redteam_codescan", "redteam_artifacts", "redteam_agents"} {
 		if registry.Get(name) == nil {
 			t.Fatalf("tool %q not registered", name)
 		}
@@ -363,6 +367,42 @@ func TestRegisterTools(t *testing.T) {
 	if _, err := registry.Get("redteam_arsenal").Execute(t.Context(), json.RawMessage(`{"path":"../"}`)); err == nil || !strings.Contains(err.Error(), "escapes the workspace") {
 		t.Fatalf("expected traversal rejection, got %v", err)
 	}
+	res, err = registry.Get("redteam_gate").Execute(t.Context(), json.RawMessage(`{"evidence":"Title: weird bug\nImpact: attacker can read data.\nSeverity: high\n"}`))
+	if err != nil || !strings.Contains(res.Output, "gate-scope") {
+		t.Fatalf("native gate failed: %v, %s", err, res.Output)
+	}
+	res, err = registry.Get("redteam_workflow").Execute(t.Context(), json.RawMessage(`{"evidence":"bug bounty scope api.example.test; stop at proof boundary","kind":"bug-bounty"}`))
+	if err != nil || !strings.Contains(res.Output, `"kind": "bug-bounty"`) {
+		t.Fatalf("native workflow failed: %v, %s", err, res.Output)
+	}
+	if _, err := registry.Get("redteam_workflow").Execute(t.Context(), json.RawMessage(`{"path":"../escape.md"}`)); err == nil || !strings.Contains(err.Error(), "escapes the workspace") {
+		t.Fatalf("expected workflow traversal rejection, got %v", err)
+	}
+	opplan := `{"engagement":"lab","objectives":[{"id":"OBJ-1","phase":"recon","title":"Confirm scope","acceptance_criteria":["scope recorded"],"priority":1,"status":"pending","owner":"recon"}]}`
+	res, err = registry.Get("redteam_opplan").Execute(t.Context(), json.RawMessage(`{"evidence":`+strconv.Quote(opplan)+`}`))
+	if err != nil || !strings.Contains(res.Output, `"ready": [`) || !strings.Contains(res.Output, `"id": "OBJ-1"`) {
+		t.Fatalf("native opplan failed: %v, %s", err, res.Output)
+	}
+	if err := os.WriteFile(filepath.Join(root, "app.py"), []byte("import os\nfrom flask import request\nos.system(request.args.get('cmd'))\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err = registry.Get("redteam_codescan").Execute(t.Context(), json.RawMessage(`{"path":".","extensions":".py"}`))
+	if err != nil || !strings.Contains(res.Output, `"sink": "os_exec"`) {
+		t.Fatalf("native codescan failed: %v, %s", err, res.Output)
+	}
+	if _, err := registry.Get("redteam_codescan").Execute(t.Context(), json.RawMessage(`{"path":"../"}`)); err == nil || !strings.Contains(err.Error(), "escapes the workspace") {
+		t.Fatalf("expected codescan traversal rejection, got %v", err)
+	}
+	artifactBody := []byte("services:\n  app:\n    privileged: true\n")
+	artifactDigest := sha256.Sum256(artifactBody)
+	artifactManifest := fmt.Sprintf(`{"artifacts":[{"id":"surface-manifest","path":"surface.yaml","sha256":%q,"size":%d,"kind":"evidence","status":"committed","actor":"surface"}]}`, hex.EncodeToString(artifactDigest[:]), len(artifactBody))
+	res, err = registry.Get("redteam_artifacts").Execute(t.Context(), json.RawMessage(`{"evidence":`+strconv.Quote(artifactManifest)+`,"root":"."}`))
+	if err != nil || !strings.Contains(res.Output, `"verified": true`) || !strings.Contains(res.Output, `"hash_ok": true`) {
+		t.Fatalf("native artifacts failed: %v, %s", err, res.Output)
+	}
+	if _, err := registry.Get("redteam_artifacts").Execute(t.Context(), json.RawMessage(`{"evidence":"{}","root":"../"}`)); err == nil || !strings.Contains(err.Error(), "escapes the workspace") {
+		t.Fatalf("expected artifact root traversal rejection, got %v", err)
+	}
 	res, err = registry.Get("redteam_agents").Execute(t.Context(), nil)
 	if err != nil || !strings.Contains(res.Output, "Lab validation lead") {
 		t.Fatalf("agents tool failed: %v, %s", err, res.Output)
@@ -370,6 +410,22 @@ func TestRegisterTools(t *testing.T) {
 }
 
 func TestServeMCP(t *testing.T) {
+	scanRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(scanRoot, "app.py"), []byte("import os\nfrom flask import request\nos.system(request.args.get('cmd'))\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scanArgs, err := json.Marshal(map[string]any{"path": scanRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opplanArgs, err := json.Marshal(map[string]any{"evidence": `{"engagement":"lab","objectives":[{"id":"OBJ-1","phase":"recon","title":"Confirm scope","acceptance_criteria":["x"],"priority":1,"status":"pending"}]}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifactArgs, err := json.Marshal(map[string]any{"evidence": `{"artifacts":[{"id":"a","path":"a.md","sha256":"0000000000000000000000000000000000000000000000000000000000000000","kind":"evidence","status":"committed","actor":"recon"}]}`})
+	if err != nil {
+		t.Fatal(err)
+	}
 	reqs := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
@@ -377,7 +433,11 @@ func TestServeMCP(t *testing.T) {
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"redteam_recon","arguments":{"evidence":"2026-12-11T10:00:00Z INFO ok\n"}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"redteam_agents","arguments":{}}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"redteam_opsec","arguments":{"evidence":"{\"type\":\"tool_result\",\"tool\":\"shell_exec\"}\n","same_tool_limit":1}}}`,
-		`{"jsonrpc":"2.0","id":6,"method":"unknown/method"}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"redteam_gate","arguments":{"evidence":"Title: weird bug\nImpact: attacker can read data.\nSeverity: high\n"}}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"unknown/method"}`,
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"redteam_opplan","arguments":` + string(opplanArgs) + `}}`,
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"redteam_codescan","arguments":` + string(scanArgs) + `}}`,
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"redteam_artifacts","arguments":` + string(artifactArgs) + `}}`,
 	}, "\n") + "\n"
 
 	var out bytes.Buffer
@@ -385,16 +445,15 @@ func TestServeMCP(t *testing.T) {
 		t.Fatalf("ServeMCP error: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 6 {
-		t.Fatalf("expected 6 responses (notification skipped), got %d: %s", len(lines), out.String())
+	if len(lines) != 10 {
+		t.Fatalf("expected 10 responses (notification skipped), got %d: %s", len(lines), out.String())
 	}
-	for i, want := range []string{"skinner-redteam", "redteam_surface", "clear", "Passive surface mapper", "opsec-same-tool-loop", "-32601"} {
+	for i, want := range []string{"skinner-redteam", "redteam_workflow", "clear", "Passive surface mapper", "opsec-same-tool-loop", "gate-scope", "-32601", "OBJ-1", "os_exec", "artifacts-engagement-missing"} {
 		if !strings.Contains(lines[i], want) {
 			t.Fatalf("response %d missing %q: %s", i, want, lines[i])
 		}
 	}
 }
-
 func hasRule(rep Report, rule string) bool {
 	for _, f := range rep.Findings {
 		if f.Rule == rule {
@@ -465,5 +524,85 @@ func TestAuditPhish(t *testing.T) {
 	unverified := AuditPhish(strings.NewReader("<form action=\"https://elsewhere.example.test/collect\"><input type=\"password\"></form>"))
 	if !hasRule(unverified, "phish-origin-unverifiable") {
 		t.Fatalf("expected origin-unverifiable finding, got %+v", unverified.Findings)
+	}
+}
+
+func TestAuditGate(t *testing.T) {
+	complete := "# Title: SQL injection in /api/users via id\n" +
+		"## Scope\nIn scope per RoE: api.example.test\n" +
+		"## Impact\nAn attacker can read victim records.\n" +
+		"## Reproduction\nStep 1: send request. Expected/actual differ. Negative control returns 403.\n" +
+		"## Severity\nCVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N High\n" +
+		"## Duplicate check\nCompared with prior reports; unknown novelty.\n"
+	rep := AuditGate(strings.NewReader(complete))
+	if rep.Verdict != "clear" || len(rep.Findings) != 0 {
+		t.Fatalf("expected clear gate report, got %+v", rep)
+	}
+	missing := "Title: weird bug\nSummary: something odd happened.\nSeverity: high\n"
+	rep = AuditGate(strings.NewReader(missing))
+	if rep.Verdict != "actionable" {
+		t.Fatalf("expected actionable gate report, got %+v", rep)
+	}
+	for _, rule := range []string{"gate-scope", "gate-impact", "gate-proof", "gate-reproducible", "gate-duplicate"} {
+		if !hasRule(rep, rule) {
+			t.Fatalf("missing %s in %+v", rule, rep.Findings)
+		}
+	}
+	leaky := "Title: token leak\nImpact: attacker can use it\nScope: in scope\nReproduction: curl shows it\n" +
+		"Severity: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N High\nDuplicate: unknown\npassword=SuperSecret123\n"
+	rep = AuditGate(strings.NewReader(leaky))
+	secretFinding := false
+	for _, f := range rep.Findings {
+		if f.Rule == "gate-secret-value" {
+			secretFinding = true
+			if f.Line == 0 {
+				t.Fatalf("secret-value finding must carry its line: %+v", f)
+			}
+		}
+	}
+	if !secretFinding {
+		t.Fatalf("expected secret-value finding, got %+v", rep)
+	}
+	raw, _ := json.Marshal(rep)
+	if bytes.Contains(raw, []byte("SuperSecret123")) {
+		t.Fatal("gate report leaked secret value")
+	}
+	if rep := AuditGate(strings.NewReader("")); rep.Verdict != "incomplete" {
+		t.Fatalf("expected incomplete, got %+v", rep)
+	}
+}
+
+func TestAuditWorkflow(t *testing.T) {
+	plan := AuditWorkflow(strings.NewReader("bug bounty program brief in scope api.example.test; stop after proof boundary"))
+	if plan.Verdict != "clear" || plan.Kind != "bug-bounty" || len(plan.Stages) != 5 {
+		t.Fatalf("unexpected workflow plan: %+v", plan)
+	}
+	if plan.Stages[0].ID != "scope" || plan.Stages[len(plan.Stages)-1].ID != "report" {
+		t.Fatalf("unexpected stages: %+v", plan.Stages)
+	}
+	plan = AuditWorkflow(strings.NewReader("red team objective against production with credentials; boundaries undefined"))
+	if plan.Verdict != "actionable" || plan.Kind != "red-team" {
+		t.Fatalf("unexpected workflow plan: %+v", plan)
+	}
+	for _, rule := range []string{"workflow-missing-scope", "workflow-missing-stop-condition", "workflow-secret-handling", "workflow-live-target-risk"} {
+		found := false
+		for _, f := range plan.Findings {
+			if f.Rule == rule {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("missing %s in %+v", rule, plan.Findings)
+		}
+	}
+	if plan := AuditWorkflow(strings.NewReader("")); plan.Verdict != "incomplete" {
+		t.Fatalf("expected incomplete, got %+v", plan)
+	}
+	if plan := AuditWorkflowKind(strings.NewReader("scope api.example.test; stop at proof boundary"), "pentest"); plan.Kind != "pentest" {
+		t.Fatalf("explicit kind must win, got %+v", plan)
+	}
+	if plan := AuditWorkflowKind(strings.NewReader("objective"), "bogus"); plan.Verdict != "incomplete" || len(plan.Gaps) == 0 {
+		t.Fatalf("unknown explicit kind must be incomplete, got %+v", plan)
 	}
 }

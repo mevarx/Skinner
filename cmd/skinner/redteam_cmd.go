@@ -17,7 +17,7 @@ func newRedTeamCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "redteam",
 		Short: "Run offline offensive-security analysis and list red-team agents",
-		Long:  "Offline red-team analysis and agents for the Skinner harness. Analyzer subcommands read bounded evidence from stdin and never touch the network; the same analyzers are registered as native tools and exposed over MCP. Run the harness as a red-team agent with `skinner --persona <name>`.",
+		Long:  "Offline red-team analysis and agents for the Skinner harness. Analyzer subcommands read bounded evidence from stdin or the workspace and never touch the network; the same analyzers are registered as native tools and exposed over MCP. Run the harness as a red-team agent with `skinner --persona <name>`.",
 	}
 	cmd.AddCommand(
 		newRedTeamReconCommand(),
@@ -31,6 +31,11 @@ func newRedTeamCommand() *cobra.Command {
 		newRedTeamDetectCommand(),
 		newRedTeamKitCommand(),
 		newRedTeamArsenalCommand(),
+		newRedTeamGateCommand(),
+		newRedTeamWorkflowCommand(),
+		newRedTeamOpplanCommand(),
+		newRedTeamCodeScanCommand(),
+		newRedTeamArtifactsCommand(),
 		newRedTeamAgentsCommand(),
 		newRedTeamDelegationCommand(),
 		newRedTeamAgentCommand(),
@@ -193,6 +198,137 @@ func newRedTeamArsenalCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&path, "path", ".", "Directory to inventory")
+	return cmd
+}
+
+func newRedTeamGateCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "gate",
+		Short: "Review a finding record against the seven-question evidence gate offline",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditGate(cmd.InOrStdin()))
+		},
+	}
+}
+
+func newRedTeamWorkflowCommand() *cobra.Command {
+	var kind string
+	cmd := &cobra.Command{
+		Use:   "workflow",
+		Short: "Emit a staged red-team/bug-bounty/pentest workflow plan offline (planning metadata only)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			enc := json.NewEncoder(cmd.OutOrStdout())
+			enc.SetIndent("", "  ")
+			plan := redteam.AuditWorkflowKind(cmd.InOrStdin(), kind)
+			if err := enc.Encode(plan); err != nil {
+				return errors.New("could not write red-team workflow plan")
+			}
+			if plan.Verdict == "incomplete" {
+				return errors.New("red-team workflow planning incomplete; see JSON report")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&kind, "kind", "auto", "Engagement kind: auto, red-team, bug-bounty, or pentest")
+	return cmd
+}
+
+func newRedTeamOpplanCommand() *cobra.Command {
+	var template bool
+	cmd := &cobra.Command{
+		Use:   "opplan",
+		Short: "Validate an OPPLAN document and compute the ready objective frontier offline",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			if template {
+				_, err := io.WriteString(cmd.OutOrStdout(), redteam.OpplanTemplate()+"\n")
+				if err != nil {
+					return errors.New("could not write OPPLAN template")
+				}
+				return nil
+			}
+			report := redteam.AuditOpplan(cmd.InOrStdin())
+			enc := json.NewEncoder(cmd.OutOrStdout())
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(report); err != nil {
+				return errors.New("could not write OPPLAN report")
+			}
+			if report.Verdict == "incomplete" {
+				return errors.New("OPPLAN validation incomplete; see JSON report")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&template, "template", false, "Print a parseable starter OPPLAN instead of reading stdin")
+	return cmd
+}
+
+func newRedTeamCodeScanCommand() *cobra.Command {
+	var path, extensions string
+	var maxFiles, maxHits int
+	cmd := &cobra.Command{
+		Use:   "codescan",
+		Short: "Rank a source tree offline by source-to-sink shape without snippets or execution",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			report := redteam.ScanSourceTree(path, redteam.CodeScanOptions{
+				Extensions: extensions, MaxFiles: maxFiles, MaxHits: maxHits,
+			})
+			enc := json.NewEncoder(cmd.OutOrStdout())
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(report); err != nil {
+				return errors.New("could not write source prefilter report")
+			}
+			if report.Verdict == "incomplete" {
+				return errors.New("source prefilter incomplete; see JSON report")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&path, "path", ".", "Source directory to rank")
+	cmd.Flags().StringVar(&extensions, "extensions", "", "Comma-separated extensions to scan (default: common web and systems languages)")
+	cmd.Flags().IntVar(&maxFiles, "max-files", 0, "Maximum files to scan (default 2000, max 10000)")
+	cmd.Flags().IntVar(&maxHits, "max-hits", 0, "Maximum hits to return (default 200, max 1000)")
+	return cmd
+}
+
+func newRedTeamArtifactsCommand() *cobra.Command {
+	var root, manifestPath string
+	cmd := &cobra.Command{
+		Use:   "artifacts",
+		Short: "Verify an engagement artifact manifest and its workspace file hashes offline",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			in := cmd.InOrStdin()
+			if strings.TrimSpace(manifestPath) != "" {
+				file, err := os.Open(manifestPath)
+				if err != nil {
+					return err
+				}
+				defer file.Close()
+				in = file
+			}
+			report := redteam.VerifyArtifacts(in, root)
+			enc := json.NewEncoder(cmd.OutOrStdout())
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(report); err != nil {
+				return errors.New("could not write artifact report")
+			}
+			if report.Verdict == "incomplete" {
+				return errors.New("artifact verification incomplete; see JSON report")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&root, "root", ".", "Directory containing the artifact files")
+	cmd.Flags().StringVar(&manifestPath, "manifest", "", "Read the manifest from a file instead of stdin")
 	return cmd
 }
 

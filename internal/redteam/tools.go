@@ -27,17 +27,22 @@ type AnalyzerTool struct {
 }
 
 var analyzerSchemas = map[string]string{
-	"recon":   `{"type":"object","properties":{"evidence":{"type":"string","description":"Captured log lines, HTTP responses, or JSONL telemetry."},"path":{"type":"string","description":"Workspace-relative file holding the evidence."}}}`,
-	"surface": `{"type":"object","properties":{"evidence":{"type":"string","description":"Dockerfile, Compose file, or Kubernetes manifest content."},"path":{"type":"string","description":"Workspace-relative manifest path."},"kind":{"type":"string","enum":["auto","dockerfile","compose","k8s"],"description":"Manifest kind; defaults to auto."}}}`,
-	"sigma":   `{"type":"object","properties":{"evidence":{"type":"string","description":"Sigma rule YAML."},"path":{"type":"string","description":"Workspace-relative rule path."}}}`,
-	"yara":    `{"type":"object","properties":{"evidence":{"type":"string","description":"YARA rule source."},"path":{"type":"string","description":"Workspace-relative rule path."}}}`,
-	"opsec":   `{"type":"object","properties":{"evidence":{"type":"string","description":"Skinner headless JSONL tool_result events."},"path":{"type":"string","description":"Workspace-relative JSONL path."}}}`,
-	"plan":    `{"type":"object","properties":{"evidence":{"type":"string","description":"Raw evidence or an earlier red-team JSON report."},"path":{"type":"string","description":"Workspace-relative evidence path."}}}`,
-	"phish":   `{"type":"object","properties":{"evidence":{"type":"string","description":"Captured phishing page source, HTTP headers, or proxy log."},"path":{"type":"string","description":"Workspace-relative capture path."}}}`,
-	"creds":   `{"type":"object","properties":{"evidence":{"type":"string","description":"Captured auth logs, HTTP headers, session captures, or configuration."},"path":{"type":"string","description":"Workspace-relative artifact path."}}}`,
-	"detect":  `{"type":"object","properties":{"evidence":{"type":"string","description":"Captured host, network, or authentication telemetry."},"path":{"type":"string","description":"Workspace-relative evidence path."}}}`,
-	"kit":     `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative directory of the suspect source tree."}},"required":["path"]}`,
-	"arsenal": `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative directory of the tool collection."}},"required":["path"]}`,
+	"recon":     `{"type":"object","properties":{"evidence":{"type":"string","description":"Captured log lines, HTTP responses, or JSONL telemetry."},"path":{"type":"string","description":"Workspace-relative file holding the evidence."}}}`,
+	"surface":   `{"type":"object","properties":{"evidence":{"type":"string","description":"Dockerfile, Compose file, or Kubernetes manifest content."},"path":{"type":"string","description":"Workspace-relative manifest path."},"kind":{"type":"string","enum":["auto","dockerfile","compose","k8s"],"description":"Manifest kind; defaults to auto."}}}`,
+	"sigma":     `{"type":"object","properties":{"evidence":{"type":"string","description":"Sigma rule YAML."},"path":{"type":"string","description":"Workspace-relative rule path."}}}`,
+	"yara":      `{"type":"object","properties":{"evidence":{"type":"string","description":"YARA rule source."},"path":{"type":"string","description":"Workspace-relative rule path."}}}`,
+	"opsec":     `{"type":"object","properties":{"evidence":{"type":"string","description":"Skinner headless JSONL tool_result events."},"path":{"type":"string","description":"Workspace-relative JSONL path."}}}`,
+	"plan":      `{"type":"object","properties":{"evidence":{"type":"string","description":"Raw evidence or an earlier red-team JSON report."},"path":{"type":"string","description":"Workspace-relative evidence path."}}}`,
+	"phish":     `{"type":"object","properties":{"evidence":{"type":"string","description":"Captured phishing page source, HTTP headers, or proxy log."},"path":{"type":"string","description":"Workspace-relative capture path."}}}`,
+	"creds":     `{"type":"object","properties":{"evidence":{"type":"string","description":"Captured auth logs, HTTP headers, session captures, or configuration."},"path":{"type":"string","description":"Workspace-relative artifact path."}}}`,
+	"detect":    `{"type":"object","properties":{"evidence":{"type":"string","description":"Captured host, network, or authentication telemetry."},"path":{"type":"string","description":"Workspace-relative evidence path."}}}`,
+	"kit":       `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative directory of the suspect source tree."}},"required":["path"]}`,
+	"arsenal":   `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative directory of the tool collection."}},"required":["path"]}`,
+	"gate":      `{"type":"object","properties":{"evidence":{"type":"string","description":"Finding or report record with title, impact, reproduction, and severity fields."},"path":{"type":"string","description":"Workspace-relative finding path."}}}`,
+	"workflow":  `{"type":"object","properties":{"evidence":{"type":"string","description":"Objective, engagement brief, or scope notes."},"path":{"type":"string","description":"Workspace-relative objective path."},"kind":{"type":"string","enum":["auto","red-team","bug-bounty","pentest"],"description":"Engagement kind; defaults to auto-detect."}}}`,
+	"opplan":    `{"type":"object","properties":{"evidence":{"type":"string","description":"OPPLAN JSON document with objectives, facts, dependencies, and status."},"path":{"type":"string","description":"Workspace-relative OPPLAN path."}}}`,
+	"codescan":  `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative source directory to rank."},"extensions":{"type":"string","description":"Optional comma-separated extension list, for example .go,.ts."},"max_files":{"type":"integer","minimum":1,"description":"Optional file cap."},"max_hits":{"type":"integer","minimum":1,"description":"Optional hit cap."}},"required":["path"]}`,
+	"artifacts": `{"type":"object","properties":{"evidence":{"type":"string","description":"Engagement artifact manifest JSON with id, path, sha256, size, kind, and status."},"path":{"type":"string","description":"Workspace-relative manifest path."},"root":{"type":"string","description":"Workspace-relative directory containing the artifacts; defaults to the workspace root."}}}`,
 }
 
 // Spec implements tools.Tool.
@@ -60,9 +65,13 @@ func (t *AnalyzerTool) ReadOnly() bool { return true }
 // Execute implements tools.Tool.
 func (t *AnalyzerTool) Execute(_ context.Context, args json.RawMessage) (tools.Result, error) {
 	var in struct {
-		Evidence string `json:"evidence"`
-		Path     string `json:"path"`
-		Kind     string `json:"kind"`
+		Evidence   string `json:"evidence"`
+		Path       string `json:"path"`
+		Kind       string `json:"kind"`
+		Extensions string `json:"extensions"`
+		MaxFiles   int    `json:"max_files"`
+		MaxHits    int    `json:"max_hits"`
+		Root       string `json:"root"`
 	}
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &in); err != nil {
@@ -70,7 +79,7 @@ func (t *AnalyzerTool) Execute(_ context.Context, args json.RawMessage) (tools.R
 		}
 	}
 
-	if t.Kind == "kit" || t.Kind == "arsenal" {
+	if t.Kind == "kit" || t.Kind == "arsenal" || t.Kind == "codescan" {
 		if strings.TrimSpace(in.Path) == "" {
 			return tools.Result{}, fmt.Errorf("%s needs a workspace-relative directory path", t.Name)
 		}
@@ -78,10 +87,16 @@ func (t *AnalyzerTool) Execute(_ context.Context, args json.RawMessage) (tools.R
 		if err != nil {
 			return tools.Result{}, err
 		}
-		if t.Kind == "arsenal" {
+		switch t.Kind {
+		case "arsenal":
 			return t.encode(AuditArsenal(dir))
+		case "codescan":
+			return t.encodeCodeScan(ScanSourceTree(dir, CodeScanOptions{
+				Extensions: in.Extensions, MaxFiles: in.MaxFiles, MaxHits: in.MaxHits,
+			}))
+		default:
+			return t.encode(AuditKit(dir))
 		}
-		return t.encode(AuditKit(dir))
 	}
 
 	evidence := in.Evidence
@@ -123,7 +138,25 @@ func (t *AnalyzerTool) Execute(_ context.Context, args json.RawMessage) (tools.R
 		report = AuditCreds(strings.NewReader(evidence))
 	case "detect":
 		report = AuditDetect(strings.NewReader(evidence))
-	case "kit", "arsenal":
+	case "gate":
+		report = AuditGate(strings.NewReader(evidence))
+	case "workflow":
+		return t.encodeWorkflow(AuditWorkflowKind(strings.NewReader(evidence), in.Kind))
+	case "opplan":
+		return t.encodeOpplan(AuditOpplan(strings.NewReader(evidence)))
+	case "artifacts":
+		artifactRoot := ""
+		if strings.TrimSpace(in.Root) != "" {
+			dir, err := t.resolveWorkspaceDir(in.Root)
+			if err != nil {
+				return tools.Result{}, err
+			}
+			artifactRoot = dir
+		} else {
+			artifactRoot = t.WorkspaceRoot
+		}
+		return t.encodeArtifacts(VerifyArtifacts(strings.NewReader(evidence), artifactRoot))
+	case "kit", "arsenal", "codescan":
 		return tools.Result{}, fmt.Errorf("%s reads a directory path, not inline evidence", t.Name)
 	default:
 		return tools.Result{}, fmt.Errorf("unknown analyzer kind %q", t.Kind)
@@ -134,6 +167,54 @@ func (t *AnalyzerTool) Execute(_ context.Context, args json.RawMessage) (tools.R
 
 // encode renders a report as a tool result. A report is data, not prose, so
 // the shape is identical whether the analyzer read a file or a directory.
+func (t *AnalyzerTool) encodeWorkflow(plan WorkflowPlan) (tools.Result, error) {
+	encoded, err := json.MarshalIndent(plan, "", "  ")
+	if err != nil {
+		return tools.Result{}, err
+	}
+	result := tools.Result{Executed: true, Output: string(encoded), Data: encoded}
+	if plan.Verdict == "incomplete" {
+		result.Error = "analysis incomplete; evidence was empty, malformed, or oversized"
+	}
+	return result, nil
+}
+
+func (t *AnalyzerTool) encodeCodeScan(report CodeScanReport) (tools.Result, error) {
+	encoded, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return tools.Result{}, err
+	}
+	result := tools.Result{Executed: true, Output: string(encoded), Data: encoded}
+	if report.Verdict == "incomplete" {
+		result.Error = "analysis incomplete; the source tree was empty, unreadable, or oversized"
+	}
+	return result, nil
+}
+
+func (t *AnalyzerTool) encodeArtifacts(report ArtifactReport) (tools.Result, error) {
+	encoded, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return tools.Result{}, err
+	}
+	result := tools.Result{Executed: true, Output: string(encoded), Data: encoded}
+	if report.Verdict == "incomplete" {
+		result.Error = "analysis incomplete; the artifact manifest was empty, malformed, or oversized"
+	}
+	return result, nil
+}
+
+func (t *AnalyzerTool) encodeOpplan(report OpplanReport) (tools.Result, error) {
+	encoded, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return tools.Result{}, err
+	}
+	result := tools.Result{Executed: true, Output: string(encoded), Data: encoded}
+	if report.Verdict == "incomplete" {
+		result.Error = "analysis incomplete; the OPPLAN was empty, malformed, or oversized"
+	}
+	return result, nil
+}
+
 func (t *AnalyzerTool) encode(report Report) (tools.Result, error) {
 	encoded, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
@@ -235,6 +316,11 @@ func RegisterTools(registry *tools.Registry, workspaceRoot string) error {
 		{Name: "redteam_detect", Kind: "detect", Description: "Offline hunt over captured host, network, and authentication telemetry: credential access, Kerberos/AD abuse, lateral movement, C2 and tunneling, reverse shells, phishing, persistence, discovery, password attacks, and scanning, each mapped to ATT&CK. Hits on one host or source are folded into an ordered incident timeline, and a failed-logon burst followed by a success is reported as a compromised account. Reports the rule, line, and a fixed indicator; never echoes a captured value. No network access."},
 		{Name: "redteam_kit", Kind: "kit", Description: "Offline static profile of a suspect source tree: relay, cookie passthrough, form capture, script injection, TLS downgrade, obfuscation, and build footprint. Reads files only; never builds or runs the tree and never touches the network."},
 		{Name: "redteam_creds", Kind: "creds", Description: "Offline credential-exposure triage of captured evidence: classifies exposed secret types by format and names rotation and containment steps. Never echoes a secret value. No network access."},
+		{Name: "redteam_gate", Kind: "gate", Description: "Offline seven-question finding gate derived from Decepticon verifier methodology: scope, impact, PoC proof, severity/eligibility calibration, reproducibility, duplicate/prior-art evidence, and title quality. Reports missing evidence as gaps; never contacts targets or confirms duplicates."},
+		{Name: "redteam_workflow", Kind: "workflow", Description: "Offline engagement workflow planner derived from Decepticon catalog (red-team/bug-bounty/pentest): emits staged objectives with dependencies, required artifacts, and guardrails. Planning metadata only; does not authorize targets or actions."},
+		{Name: "redteam_opplan", Kind: "opplan", Description: "Offline OPPLAN validator and battle-tracker derived from Decepticon: validates objective/fact ids, statuses, dependencies, workflow-stage bindings, and evidence requirements, then computes the ready frontier and next objective. Planning metadata only; never dispatches an objective or contacts a target."},
+		{Name: "redteam_codescan", Kind: "codescan", Description: "Offline source-to-sink prefilter derived from Decepticon sandbox-scanner: ranks workspace source files by sink shape and source reachability. Reports paths, lines, and scores only; never returns a snippet, executes code, or fetches anything."},
+		{Name: "redteam_artifacts", Kind: "artifacts", Description: "Offline artifact-registry verification derived from Decepticon: validates an engagement artifact manifest, then checks each workspace file size and SHA-256 without following symlinks or executing anything. A match proves consistency, not authorship."},
 	}
 	for _, spec := range specs {
 		spec.WorkspaceRoot = workspaceRoot

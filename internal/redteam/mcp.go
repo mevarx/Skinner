@@ -161,6 +161,65 @@ var mcpTools = []mcpToolDef{
 		},
 	},
 	{
+		Name:        "redteam_gate",
+		Description: "Offline seven-question finding gate derived from Decepticon verifier methodology: scope, impact, PoC proof, severity/eligibility calibration, reproducibility, duplicate/prior-art evidence, and title quality. Reports missing evidence as gaps; never contacts targets or confirms duplicates.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence": map[string]any{"type": "string", "description": "Finding/report record (max 256 KiB)."},
+			},
+			"required": []string{"evidence"},
+		},
+	},
+	{
+		Name:        "redteam_workflow",
+		Description: "Offline engagement workflow planner derived from Decepticon catalog (red-team/bug-bounty/pentest): staged objectives with dependencies, required artifacts, and guardrails. Planning metadata only; does not authorize targets or actions.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence": map[string]any{"type": "string", "description": "Objective or engagement brief plus scope/constraints."},
+				"kind":     map[string]any{"type": "string", "enum": []string{"auto", "red-team", "bug-bounty", "pentest"}, "description": "Engagement kind; defaults to auto-detect."},
+			},
+			"required": []string{"evidence"},
+		},
+	},
+	{
+		Name:        "redteam_opplan",
+		Description: "Offline OPPLAN validator and battle-tracker derived from Decepticon: validates objectives, facts, dependencies, workflow-stage bindings, and evidence requirements, then computes the ready frontier. Planning metadata only; never dispatches work.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence": map[string]any{"type": "string", "description": "OPPLAN JSON document (max 256 KiB)."},
+			},
+			"required": []string{"evidence"},
+		},
+	},
+	{
+		Name:        "redteam_codescan",
+		Description: "Offline source-to-sink prefilter derived from Decepticon sandbox-scanner: ranks source files by sink shape and source reachability. Returns paths, lines, and scores only; never a snippet or matched value.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path":       map[string]any{"type": "string", "description": "Source directory to rank."},
+				"extensions": map[string]any{"type": "string", "description": "Optional comma-separated extension list."},
+				"max_files":  map[string]any{"type": "integer", "minimum": 1},
+				"max_hits":   map[string]any{"type": "integer", "minimum": 1},
+			},
+			"required": []string{"path"},
+		},
+	},
+	{
+		Name:        "redteam_artifacts",
+		Description: "Offline artifact-registry verification derived from Decepticon: validates an engagement artifact manifest (ids, paths, kinds, statuses, severity, sha256) and reports structure defects. File bytes are not read over MCP; the native tool verifies workspace files.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence": map[string]any{"type": "string", "description": "Artifact manifest JSON (max 256 KiB)."},
+			},
+			"required": []string{"evidence"},
+		},
+	},
+	{
 		Name:        "redteam_agents",
 		Description: "Return the offline red-team agent roster: roles, phases, ready-to-paste prompts, and bound analyzer tools.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
@@ -280,6 +339,26 @@ func callMCPTool(name string, args map[string]any) (map[string]any, error) {
 			return nil, fmt.Errorf("redteam_arsenal needs a directory path")
 		}
 		payload = AuditArsenal(strArg("path"))
+	case "redteam_gate":
+		payload = AuditGate(strings.NewReader(strArg("evidence")))
+	case "redteam_workflow":
+		payload = AuditWorkflowKind(strings.NewReader(strArg("evidence")), strArg("kind"))
+	case "redteam_opplan":
+		payload = AuditOpplan(strings.NewReader(strArg("evidence")))
+	case "redteam_codescan":
+		if strArg("path") == "" {
+			return nil, fmt.Errorf("redteam_codescan needs a directory path")
+		}
+		opts := CodeScanOptions{Extensions: strArg("extensions")}
+		if n, ok := args["max_files"].(float64); ok {
+			opts.MaxFiles = int(n)
+		}
+		if n, ok := args["max_hits"].(float64); ok {
+			opts.MaxHits = int(n)
+		}
+		payload = ScanSourceTree(strArg("path"), opts)
+	case "redteam_artifacts":
+		payload = VerifyArtifacts(strings.NewReader(strArg("evidence")), "")
 	case "redteam_agents":
 		payload = Agents()
 	default:
@@ -291,8 +370,17 @@ func callMCPTool(name string, args map[string]any) (map[string]any, error) {
 		return nil, err
 	}
 	isError := false
-	if report, ok := payload.(Report); ok {
-		isError = report.Verdict == "incomplete"
+	switch v := payload.(type) {
+	case Report:
+		isError = v.Verdict == "incomplete"
+	case WorkflowPlan:
+		isError = v.Verdict == "incomplete"
+	case OpplanReport:
+		isError = v.Verdict == "incomplete"
+	case CodeScanReport:
+		isError = v.Verdict == "incomplete"
+	case ArtifactReport:
+		isError = v.Verdict == "incomplete"
 	}
 	return map[string]any{
 		"content": []map[string]any{
