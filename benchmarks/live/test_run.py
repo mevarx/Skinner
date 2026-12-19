@@ -9,6 +9,29 @@ import run
 
 
 class BenchmarkRunnerTests(unittest.TestCase):
+    def test_isolated_env_sets_writable_dirs_and_filters_secrets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state"
+            fake_env = {
+                "PATH": "/usr/bin",
+                "SystemRoot": r"C:\Windows",
+                "COMSPEC": r"C:\Windows\System32\cmd.exe",
+                "OPENAI_API_KEY": "secret",
+            }
+            with patch.dict("run.os.environ", fake_env, clear=True):
+                env = run.isolated_env(state)
+            env_upper = {key.upper(): value for key, value in env.items()}
+            self.assertEqual(env_upper["SYSTEMROOT"], r"C:\Windows")
+            self.assertEqual(env_upper["COMSPEC"], r"C:\Windows\System32\cmd.exe")
+            self.assertNotIn("OPENAI_API_KEY", env_upper)
+            for key in ("TEMP", "TMP", "TMPDIR", "GOCACHE", "GOPATH"):
+                path = Path(env[key])
+                self.assertTrue(path.is_dir(), f"{key} directory was not created")
+                self.assertTrue(path.resolve().is_relative_to(state.resolve()), f"{key} escaped state dir")
+                probe = path / f"{key}.probe"
+                probe.write_text("ok", encoding="utf-8")
+                probe.unlink()
+
     def test_held_out_deadline_tracks_wall_limit(self):
         for flags, wall, turn in [
             ([], 180, "178s"),

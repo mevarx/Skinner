@@ -42,7 +42,14 @@ OPENAI_ORIGIN = "https://api.openai.com"
 
 
 def isolated_env(state):
-    env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
+    state = Path(state)
+    tmp_dir = state / "tmp"
+    go_cache = state / "go-build"
+    go_path = state / "go"
+    for path in (tmp_dir, go_cache, go_path):
+        path.mkdir(parents=True, exist_ok=True)
+    keep = {"PATH", "LANG", "LC_ALL", "SYSTEMROOT", "COMSPEC"}
+    env = {key: value for key, value in os.environ.items() if key.upper() in keep}
     env.update({
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_NOSYSTEM": "1",
@@ -50,7 +57,11 @@ def isolated_env(state):
         "GOENV": "off",
         "GOPROXY": "off",
         "GOSUMDB": "off",
-        "TMPDIR": str(state),
+        "GOCACHE": str(go_cache),
+        "GOPATH": str(go_path),
+        "TMPDIR": str(tmp_dir),
+        "TEMP": str(tmp_dir),
+        "TMP": str(tmp_dir),
         "XDG_CACHE_HOME": str(state / "cache"),
         "XDG_CONFIG_HOME": str(state / "config"),
         "XDG_DATA_HOME": str(state / "data"),
@@ -62,17 +73,23 @@ def isolated_env(state):
 
 
 def run_command(argv, root, env, input_text="", timeout=TIMEOUT):
+    popen_kwargs = {}
+    if os.name != "nt":
+        popen_kwargs["start_new_session"] = True
     with subprocess.Popen(
         argv, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-        start_new_session=True,
+        **popen_kwargs,
     ) as proc:
         try:
             stdout, stderr = proc.communicate(input_text, timeout=timeout)
             return proc.returncode, stdout, stderr, False
         except subprocess.TimeoutExpired:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                if os.name == "nt" or not hasattr(os, "killpg"):
+                    proc.kill()
+                else:
+                    os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             stdout, stderr = proc.communicate()
