@@ -222,6 +222,18 @@ var mcpTools = []mcpToolDef{
 		},
 	},
 	{
+		Name:        "redteam_pipeline",
+		Description: "Offline OPPLAN to specialist, verifier, and scribe handoff planner: maps ready objectives to persona roles, emits a delegate_parallel payload, queues verifier tasks for completed findings, and reports when scribe reporting is ready. Planning metadata only; never dispatches work.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence":     map[string]any{"type": "string", "description": "OPPLAN JSON document (max 256 KiB)."},
+				"max_parallel": map[string]any{"type": "integer", "minimum": 1, "maximum": 16},
+			},
+			"required": []string{"evidence"},
+		},
+	},
+	{
 		Name:        "redteam_agents",
 		Description: "Return the offline red-team agent roster: roles, phases, ready-to-paste prompts, and bound analyzer tools.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
@@ -361,6 +373,12 @@ func callMCPTool(name string, args map[string]any) (map[string]any, error) {
 		payload = ScanSourceTree(strArg("path"), opts)
 	case "redteam_artifacts":
 		payload = VerifyArtifacts(strings.NewReader(strArg("evidence")), "")
+	case "redteam_pipeline":
+		opts := PipelineOptions{}
+		if n, ok := args["max_parallel"].(float64); ok {
+			opts.MaxParallel = int(n)
+		}
+		payload = BuildPipeline(strings.NewReader(strArg("evidence")), opts)
 	case "redteam_agents":
 		payload = Agents()
 	default:
@@ -382,6 +400,8 @@ func callMCPTool(name string, args map[string]any) (map[string]any, error) {
 	case CodeScanReport:
 		isError = v.Verdict == "incomplete"
 	case ArtifactReport:
+		isError = v.Verdict == "incomplete"
+	case PipelinePlan:
 		isError = v.Verdict == "incomplete"
 	}
 	return map[string]any{

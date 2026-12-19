@@ -330,13 +330,6 @@ func scanCodeFile(root, path string) []CodeHit {
 			return nil
 		}
 	}
-	text := strings.ReplaceAll(strings.ReplaceAll(string(bytes), "\r\n", "\n"), "\r", "\n")
-	var sources []string
-	for _, pattern := range codeSourcePatterns {
-		if pattern.re.MatchString(text) {
-			sources = append(sources, pattern.key)
-		}
-	}
 	rel, err := filepath.Rel(root, path)
 	if err != nil || strings.HasPrefix(rel, "..") {
 		return nil
@@ -344,6 +337,18 @@ func scanCodeFile(root, path string) []CodeHit {
 	rel = filepath.ToSlash(rel)
 	hot := codePathHas(rel, codeHotDirs)
 	noisy := codePathHas(rel, codeNoiseDirs)
+	if strings.EqualFold(filepath.Ext(path), ".go") {
+		if hits, ok := scanGoAST(rel, bytes, hot, noisy); ok {
+			return hits
+		}
+	}
+	text := strings.ReplaceAll(strings.ReplaceAll(string(bytes), "\r\n", "\n"), "\r", "\n")
+	var sources []string
+	for _, pattern := range codeSourcePatterns {
+		if pattern.re.MatchString(text) {
+			sources = append(sources, pattern.key)
+		}
+	}
 	var hits []CodeHit
 	seen := make(map[string]bool)
 	for _, pattern := range codeSinkPatterns {

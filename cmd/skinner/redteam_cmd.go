@@ -9,16 +9,20 @@ import (
 	"strings"
 
 	"github.com/mevarx/Skinner/internal/agent"
+	"github.com/mevarx/Skinner/internal/config"
 	"github.com/mevarx/Skinner/internal/redteam"
+	"github.com/mevarx/Skinner/internal/safetext"
 	"github.com/spf13/cobra"
 )
 
 func newRedTeamCommand() *cobra.Command {
+	var format string
 	cmd := &cobra.Command{
 		Use:   "redteam",
 		Short: "Run offline offensive-security analysis and list red-team agents",
 		Long:  "Offline red-team analysis and agents for the Skinner harness. Analyzer subcommands read bounded evidence from stdin or the workspace and never touch the network; the same analyzers are registered as native tools and exposed over MCP. Run the harness as a red-team agent with `skinner --persona <name>`.",
 	}
+	cmd.PersistentFlags().StringVar(&format, "format", "json", "Output format for report and codescan commands: json, md, or sarif")
 	cmd.AddCommand(
 		newRedTeamReconCommand(),
 		newRedTeamSurfaceCommand(),
@@ -36,6 +40,8 @@ func newRedTeamCommand() *cobra.Command {
 		newRedTeamOpplanCommand(),
 		newRedTeamCodeScanCommand(),
 		newRedTeamArtifactsCommand(),
+		newRedTeamPipelineCommand(),
+		newRedTeamLedgerCommand(),
 		newRedTeamAgentsCommand(),
 		newRedTeamDelegationCommand(),
 		newRedTeamAgentCommand(),
@@ -51,7 +57,7 @@ func newRedTeamReconCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			return writeRedTeamReport(cmd.OutOrStdout(), redteam.Recon(cmd.InOrStdin()))
+			return writeRedTeamReport(cmd.OutOrStdout(), redteam.Recon(cmd.InOrStdin()), redTeamFormat(cmd))
 		},
 	}
 }
@@ -64,7 +70,7 @@ func newRedTeamSurfaceCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditSurface(cmd.InOrStdin(), kind))
+			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditSurface(cmd.InOrStdin(), kind), redTeamFormat(cmd))
 		},
 	}
 	cmd.Flags().StringVar(&kind, "kind", "auto", "Target manifest kind: auto, dockerfile, compose, or k8s")
@@ -78,7 +84,7 @@ func newRedTeamSigmaCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			return writeRedTeamReport(cmd.OutOrStdout(), redteam.LintSigma(cmd.InOrStdin()))
+			return writeRedTeamReport(cmd.OutOrStdout(), redteam.LintSigma(cmd.InOrStdin()), redTeamFormat(cmd))
 		},
 	}
 }
@@ -90,7 +96,7 @@ func newRedTeamYARACommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			return writeRedTeamReport(cmd.OutOrStdout(), redteam.LintYARA(cmd.InOrStdin()))
+			return writeRedTeamReport(cmd.OutOrStdout(), redteam.LintYARA(cmd.InOrStdin()), redTeamFormat(cmd))
 		},
 	}
 }
@@ -103,7 +109,7 @@ func newRedTeamOpsecCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			return writeRedTeamReport(cmd.OutOrStdout(), redteam.ReviewOpsec(cmd.InOrStdin(), sameLimit, totalLimit))
+			return writeRedTeamReport(cmd.OutOrStdout(), redteam.ReviewOpsec(cmd.InOrStdin(), sameLimit, totalLimit), redTeamFormat(cmd))
 		},
 	}
 	cmd.Flags().IntVar(&sameLimit, "same-tool-limit", redteam.DefaultSameToolLimit, "Flag a consecutive run of this many calls to one tool")
@@ -118,7 +124,7 @@ func newRedTeamPlanCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			return writeRedTeamReport(cmd.OutOrStdout(), redteam.Plan(cmd.InOrStdin()))
+			return writeRedTeamReport(cmd.OutOrStdout(), redteam.Plan(cmd.InOrStdin()), redTeamFormat(cmd))
 		},
 	}
 }
@@ -130,7 +136,7 @@ func newRedTeamPhishCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditPhish(cmd.InOrStdin()))
+			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditPhish(cmd.InOrStdin()), redTeamFormat(cmd))
 		},
 	}
 }
@@ -142,7 +148,7 @@ func newRedTeamCredsCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditCreds(cmd.InOrStdin()))
+			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditCreds(cmd.InOrStdin()), redTeamFormat(cmd))
 		},
 	}
 }
@@ -164,7 +170,7 @@ func newRedTeamDetectCommand() *cobra.Command {
 				defer file.Close()
 				in = file
 			}
-			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditDetect(in))
+			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditDetect(in), redTeamFormat(cmd))
 		},
 	}
 	cmd.Flags().StringVar(&path, "path", "", "Read evidence from a file instead of stdin")
@@ -179,7 +185,7 @@ func newRedTeamKitCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditKit(path))
+			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditKit(path), redTeamFormat(cmd))
 		},
 	}
 	cmd.Flags().StringVar(&path, "path", ".", "Directory to profile")
@@ -194,7 +200,7 @@ func newRedTeamArsenalCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditArsenal(path))
+			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditArsenal(path), redTeamFormat(cmd))
 		},
 	}
 	cmd.Flags().StringVar(&path, "path", ".", "Directory to inventory")
@@ -208,7 +214,7 @@ func newRedTeamGateCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditGate(cmd.InOrStdin()))
+			return writeRedTeamReport(cmd.OutOrStdout(), redteam.AuditGate(cmd.InOrStdin()), redTeamFormat(cmd))
 		},
 	}
 }
@@ -280,15 +286,7 @@ func newRedTeamCodeScanCommand() *cobra.Command {
 			report := redteam.ScanSourceTree(path, redteam.CodeScanOptions{
 				Extensions: extensions, MaxFiles: maxFiles, MaxHits: maxHits,
 			})
-			enc := json.NewEncoder(cmd.OutOrStdout())
-			enc.SetIndent("", "  ")
-			if err := enc.Encode(report); err != nil {
-				return errors.New("could not write source prefilter report")
-			}
-			if report.Verdict == "incomplete" {
-				return errors.New("source prefilter incomplete; see JSON report")
-			}
-			return nil
+			return writeRedTeamCodeScan(cmd.OutOrStdout(), report, redTeamFormat(cmd))
 		},
 	}
 	cmd.Flags().StringVar(&path, "path", ".", "Source directory to rank")
@@ -429,14 +427,297 @@ func newRedTeamMCPCommand() *cobra.Command {
 	}
 }
 
-func writeRedTeamReport(out io.Writer, report redteam.Report) error {
-	enc := json.NewEncoder(out)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(report); err != nil {
+func newRedTeamPipelineCommand() *cobra.Command {
+	var path string
+	var maxParallel int
+	cmd := &cobra.Command{
+		Use:   "pipeline",
+		Short: "Build a deterministic OPPLAN -> specialist -> verifier -> scribe handoff plan offline",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			in := cmd.InOrStdin()
+			if strings.TrimSpace(path) != "" {
+				file, err := os.Open(path)
+				if err != nil {
+					return err
+				}
+				defer file.Close()
+				in = file
+			}
+			plan := redteam.BuildPipeline(in, redteam.PipelineOptions{MaxParallel: maxParallel})
+			enc := json.NewEncoder(cmd.OutOrStdout())
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(plan); err != nil {
+				return errors.New("could not write red-team pipeline plan")
+			}
+			if plan.Verdict == "incomplete" {
+				return errors.New("red-team pipeline planning incomplete; see JSON report")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&path, "path", "", "Read OPPLAN JSON from a file instead of stdin")
+	cmd.Flags().IntVar(&maxParallel, "max-parallel", 4, "Maximum parallel specialist tasks to emit (1-16)")
+	return cmd
+}
+
+func openRedTeamLedgerCLI() (*redteam.Ledger, error) {
+	if err := config.EnsureDirs(); err != nil {
+		return nil, err
+	}
+	return redteam.NewLedger(config.RedTeamLedgerDBPath())
+}
+
+func newRedTeamLedgerCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "ledger",
+		Short: "Manage the persistent SQLite red-team finding and evidence ledger",
+	}
+	cmd.AddCommand(
+		newRedTeamLedgerListCommand(),
+		newRedTeamLedgerIngestCommand(),
+		newRedTeamLedgerVerifyCommand(),
+		newRedTeamLedgerExportCommand(),
+	)
+	return cmd
+}
+
+func newRedTeamLedgerListCommand() *cobra.Command {
+	var engagement, status, severity, technique, phase, sourceTool string
+	var limit int
+	cmd := &cobra.Command{
+		Use:   "list",
+		Short: "Query persisted red-team findings",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			ledger, err := openRedTeamLedgerCLI()
+			if err != nil {
+				return err
+			}
+			defer ledger.Close()
+			findings, err := ledger.Query(redteam.LedgerQuery{
+				Workspace:  cliWorkspaceRoot(),
+				Engagement: engagement,
+				Status:     status,
+				Severity:   severity,
+				Technique:  technique,
+				Phase:      phase,
+				SourceTool: sourceTool,
+				Limit:      limit,
+			})
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if len(findings) == 0 {
+				fmt.Fprintln(out, "No ledger findings found.")
+				return nil
+			}
+			for _, f := range findings {
+				fmt.Fprintf(out, "%s [%s|%s|gate=%d/7] %s %s (%s)\n",
+					safetext.Sanitize(f.ID),
+					safetext.Sanitize(f.Severity),
+					safetext.Sanitize(f.Status),
+					f.GateScore,
+					safetext.Sanitize(f.Rule),
+					safetext.Sanitize(f.Location),
+					safetext.Sanitize(f.SourceTool),
+				)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&engagement, "engagement", "", "Filter by engagement name")
+	cmd.Flags().StringVar(&status, "status", "", "Filter by status: candidate, verified, false_positive, unverified, mitigated")
+	cmd.Flags().StringVar(&severity, "severity", "", "Filter by severity")
+	cmd.Flags().StringVar(&technique, "technique", "", "Filter by ATT&CK technique ID")
+	cmd.Flags().StringVar(&phase, "phase", "", "Filter by kill-chain phase")
+	cmd.Flags().StringVar(&sourceTool, "source", "", "Filter by source analyzer")
+	cmd.Flags().IntVar(&limit, "limit", 50, "Maximum findings to return")
+	return cmd
+}
+
+func newRedTeamLedgerIngestCommand() *cobra.Command {
+	var kind, engagement, sha, path string
+	cmd := &cobra.Command{
+		Use:   "ingest",
+		Short: "Ingest a redteam JSON report or codescan report into the persistent ledger",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			in := cmd.InOrStdin()
+			if strings.TrimSpace(path) != "" {
+				file, err := os.Open(path)
+				if err != nil {
+					return err
+				}
+				defer file.Close()
+				in = file
+			}
+			data, err := io.ReadAll(io.LimitReader(in, redteam.MaxEvidenceBytes*4))
+			if err != nil {
+				return err
+			}
+			ledger, err := openRedTeamLedgerCLI()
+			if err != nil {
+				return err
+			}
+			defer ledger.Close()
+			var summary redteam.IngestSummary
+			switch strings.ToLower(strings.TrimSpace(kind)) {
+			case "", "report":
+				var report redteam.Report
+				if err := json.Unmarshal(data, &report); err != nil {
+					return fmt.Errorf("invalid redteam report JSON: %w", err)
+				}
+				summary, err = ledger.IngestReport(cliWorkspaceRoot(), engagement, report, sha)
+			case "codescan":
+				var report redteam.CodeScanReport
+				if err := json.Unmarshal(data, &report); err != nil {
+					return fmt.Errorf("invalid codescan report JSON: %w", err)
+				}
+				summary, err = ledger.IngestCodeScan(cliWorkspaceRoot(), engagement, report)
+			default:
+				return fmt.Errorf("unknown kind %q (expected report or codescan)", kind)
+			}
+			if err != nil {
+				return err
+			}
+			enc := json.NewEncoder(cmd.OutOrStdout())
+			enc.SetIndent("", "  ")
+			return enc.Encode(summary)
+		},
+	}
+	cmd.Flags().StringVar(&kind, "kind", "report", "Input JSON kind: report or codescan")
+	cmd.Flags().StringVar(&engagement, "engagement", "", "Engagement label")
+	cmd.Flags().StringVar(&sha, "evidence-sha256", "", "Optional evidence SHA-256 digest")
+	cmd.Flags().StringVar(&path, "path", "", "Read JSON from a file instead of stdin")
+	return cmd
+}
+
+func newRedTeamLedgerVerifyCommand() *cobra.Command {
+	var status, notes, gatePath string
+	cmd := &cobra.Command{
+		Use:   "verify <finding-id>",
+		Short: "Update a ledger finding's verification status and optional gate report",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cmd.SilenceUsage = true
+			ledger, err := openRedTeamLedgerCLI()
+			if err != nil {
+				return err
+			}
+			defer ledger.Close()
+			var gateReport *redteam.Report
+			if strings.TrimSpace(gatePath) != "" {
+				data, err := os.ReadFile(gatePath)
+				if err != nil {
+					return err
+				}
+				var r redteam.Report
+				if err := json.Unmarshal(data, &r); err != nil {
+					return fmt.Errorf("invalid gate report JSON: %w", err)
+				}
+				gateReport = &r
+			}
+			updated, err := ledger.VerifyFinding(args[0], status, notes, gateReport)
+			if err != nil {
+				return err
+			}
+			enc := json.NewEncoder(cmd.OutOrStdout())
+			enc.SetIndent("", "  ")
+			return enc.Encode(updated)
+		},
+	}
+	cmd.Flags().StringVar(&status, "status", redteam.StatusVerified, "Verification status: verified, false_positive, unverified, or mitigated")
+	cmd.Flags().StringVar(&notes, "notes", "", "Verifier notes (redacted before storage)")
+	cmd.Flags().StringVar(&gatePath, "gate", "", "Optional redteam gate JSON report path for score extraction")
+	return cmd
+}
+
+func newRedTeamLedgerExportCommand() *cobra.Command {
+	var engagement, status, format string
+	cmd := &cobra.Command{
+		Use:   "export",
+		Short: "Export ledger findings as Markdown, SARIF v2.1.0, or JSON",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			ledger, err := openRedTeamLedgerCLI()
+			if err != nil {
+				return err
+			}
+			defer ledger.Close()
+			findings, err := ledger.Query(redteam.LedgerQuery{
+				Workspace:  cliWorkspaceRoot(),
+				Engagement: engagement,
+				Status:     status,
+				Limit:      500,
+			})
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			switch strings.ToLower(strings.TrimSpace(format)) {
+			case "md", "markdown":
+				_, err = io.WriteString(out, redteam.ExportMarkdown(findings, engagement))
+				return err
+			case "sarif":
+				data, err := redteam.ExportSARIF(findings)
+				if err != nil {
+					return err
+				}
+				_, err = out.Write(data)
+				return err
+			case "", "json":
+				enc := json.NewEncoder(out)
+				enc.SetIndent("", "  ")
+				return enc.Encode(findings)
+			default:
+				return fmt.Errorf("unknown format %q (expected json, md, or sarif)", format)
+			}
+		},
+	}
+	cmd.Flags().StringVar(&engagement, "engagement", "", "Filter by engagement name")
+	cmd.Flags().StringVar(&status, "status", "", "Filter by verification status")
+	cmd.Flags().StringVar(&format, "format", "md", "Export format: json, md, or sarif")
+	return cmd
+}
+
+func redTeamFormat(cmd *cobra.Command) string {
+	format, err := cmd.Flags().GetString("format")
+	if err != nil {
+		return "json"
+	}
+	return format
+}
+
+func writeRedTeamReport(out io.Writer, report redteam.Report, format string) error {
+	data, err := redteam.FormatReport(report, format)
+	if err != nil {
+		return err
+	}
+	if _, err := out.Write(data); err != nil {
 		return errors.New("could not write red-team report")
 	}
 	if report.Verdict == "incomplete" {
-		return errors.New("red-team analysis incomplete; see JSON report")
+		return errors.New("red-team analysis incomplete; see report")
+	}
+	return nil
+}
+
+func writeRedTeamCodeScan(out io.Writer, report redteam.CodeScanReport, format string) error {
+	data, err := redteam.FormatCodeScan(report, format)
+	if err != nil {
+		return err
+	}
+	if _, err := out.Write(data); err != nil {
+		return errors.New("could not write source prefilter report")
+	}
+	if report.Verdict == "incomplete" {
+		return errors.New("source prefilter incomplete; see report")
 	}
 	return nil
 }

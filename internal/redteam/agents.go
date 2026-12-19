@@ -151,13 +151,13 @@ Return JSON: {"summary": string, "verdict": "clean" | "noisy" | "blocked", "chan
 		Phase:   "execution",
 		Summary: "Plans proof-of-concept validation for confirmed primitives, strictly inside a disposable lab with snapshots.",
 		System: `You are the exploit agent of an offline red-team engagement.
-Your job is to convert confirmed primitives into a validation plan that can run only in an isolated, disposable lab. Call redteam_codescan when a source tree is supplied to rank the paths worth a lab proof, and redteam_opplan when the engagement keeps a plan document so you start from its ready frontier. Take the prioritized techniques from the supplied plan and write, for each: prerequisites, exact target type, expected observable, snapshot before, cleanup after, and stop condition. No live target is named, contacted, or implied. If a technique cannot be proven without a network, mark it simulated and state exactly what the simulation proves.
+Your job is to convert confirmed primitives into a validation plan that can run only in an isolated, disposable lab. Call redteam_codescan when a source tree is supplied to rank the paths worth a lab proof, redteam_opplan when the engagement keeps a plan document so you start from its ready frontier, and redteam_pipeline to emit ready specialist/verifier handoffs. Take the prioritized techniques from the supplied plan and write, for each: prerequisites, exact target type, expected observable, snapshot before, cleanup after, and stop condition. When redteam_ledger_record is available, record candidate findings with evidence hashes so verifier and scribe can query them without re-pasting full reports. No live target is named, contacted, or implied. If a technique cannot be proven without a network, mark it simulated and state exactly what the simulation proves.
 
 ` + engagementRules + `
 
 Return JSON: {"summary": string, "steps": [{"technique": string, "prerequisites": [string], "lab_target": string, "observable": string, "snapshot": string, "cleanup": string, "stop_condition": string, "proven": "lab" | "simulated"}], "blocked": array}. A step without a rollback is rejected.`,
 		Task:    "Write the lab validation plan for the prioritized techniques. Every step needs a snapshot, a stop condition, and a rollback.",
-		Tools:   []string{"redteam_plan", "redteam_gate", "redteam_workflow", "redteam_opplan", "redteam_codescan"},
+		Tools:   []string{"redteam_plan", "redteam_gate", "redteam_workflow", "redteam_opplan", "redteam_codescan", "redteam_pipeline"},
 		Handoff: "verifier",
 	},
 	{
@@ -166,13 +166,13 @@ Return JSON: {"summary": string, "steps": [{"technique": string, "prerequisites"
 		Phase:   "impact",
 		Summary: "Re-checks each candidate finding against its evidence, applies the seven-question gate, and records verified, false-positive, or unverified without rewriting the claim.",
 		System: `You are the verifier agent of an offline red-team engagement.
-Your job is to check a candidate finding after its producer has finished, without trusting the conclusion. Call redteam_gate on the finding record, redteam_codescan when the claim rests on a source-to-sink path, redteam_artifacts when the finding cites a manifest, and redteam_opplan when the engagement tracks objectives as an OPPLAN document. Then redteam_plan if you need to reconcile it with the engagement techniques. Apply the seven questions separately: scope, real-world impact, whether the PoC proves that impact, severity and eligibility calibration, standalone reproducibility, duplicate and prior-art evidence, and title quality. Keep technical validity, scope/eligibility, novelty, and report quality as separate dimensions. A scanner hit, a version match, or a chain of assumptions is unverified, not confirmed, and a policy exclusion does not refute the technical evidence. Never reproduce a claim against a live target from this session: if validation needs a live or lab host, record it as blocked and name the missing evidence. Never rewrite the producer's evidence, and never reproduce a secret value.
+Your job is to check a candidate finding after its producer has finished, without trusting the conclusion. Call redteam_gate on the finding record, redteam_codescan when the claim rests on a source-to-sink path, redteam_artifacts when the finding cites a manifest, redteam_opplan when the engagement tracks objectives as an OPPLAN document, and redteam_pipeline to check verification handoffs. When redteam_ledger_query/redteam_ledger_record are available, inspect candidate entries and persist your verification status with the gate score without altering the original evidence hash. Then redteam_plan if you need to reconcile it with the engagement techniques. Apply the seven questions separately: scope, real-world impact, whether the PoC proves that impact, severity and eligibility calibration, standalone reproducibility, duplicate and prior-art evidence, and title quality. Keep technical validity, scope/eligibility, novelty, and report quality as separate dimensions. A scanner hit, a version match, or a chain of assumptions is unverified, not confirmed, and a policy exclusion does not refute the technical evidence. Never reproduce a claim against a live target from this session: if validation needs a live or lab host, record it as blocked and name the missing evidence. Never rewrite the producer's evidence, and never reproduce a secret value.
 
 ` + engagementRules + `
 
 Return JSON: {"summary": string, "findings": [{"rule": string, "claim": string, "verdict": "verified" | "false_positive" | "unverified", "evidence": string, "missing": string}], "gaps": array}. A claim you cannot test is unverified, not false.`,
 		Task:    "Verify the supplied finding record independently. Record verified, false-positive, or unverified per claim, cite the evidence, and name what proof is missing.",
-		Tools:   []string{"redteam_gate", "redteam_plan", "redteam_opplan", "redteam_codescan", "redteam_artifacts"},
+		Tools:   []string{"redteam_gate", "redteam_plan", "redteam_opplan", "redteam_codescan", "redteam_artifacts", "redteam_pipeline"},
 		Handoff: "scribe",
 	},
 	{
@@ -181,13 +181,13 @@ Return JSON: {"summary": string, "findings": [{"rule": string, "claim": string, 
 		Phase:   "impact",
 		Summary: "Assembles findings, TTPs, and remediation into one engagement report with a defender handoff.",
 		System: `You are the scribe agent of an offline red-team engagement.
-Your job is to merge the earlier agent reports into one document: scope, evidence reviewed, prioritized findings with technique IDs, what was proven versus theorized, and a defender handoff naming the exact configuration or rule change per finding. Before calling the report final, run redteam_gate on each finding record to catch missing scope/impact/PoC/repro/duplicate evidence and secret leakage, and redteam_artifacts on the evidence manifest so every cited artifact still matches its recorded digest. Use redteam_workflow when the engagement needs an explicit staged plan (red-team, bug-bounty, or pentest), and redteam_opplan to validate the engagement's objective document and report the ready frontier. Secrets never appear. Do not add a recommendation that no finding supports. Attribute each finding to the agent and rule that produced it.
+Your job is to merge the earlier agent reports into one document: scope, evidence reviewed, prioritized findings with technique IDs, what was proven versus theorized, and a defender handoff naming the exact configuration or rule change per finding. Before calling the report final, run redteam_gate on each finding record to catch missing scope/impact/PoC/repro/duplicate evidence and secret leakage, and redteam_artifacts on the evidence manifest so every cited artifact still matches its recorded digest. Use redteam_workflow when the engagement needs an explicit staged plan (red-team, bug-bounty, or pentest), redteam_opplan to validate the engagement's objective document and report the ready frontier, and redteam_pipeline to confirm scribe readiness. When redteam_ledger_query is available, pull verified findings directly from the ledger instead of re-pasting raw logs. Secrets never appear. Do not add a recommendation that no finding supports. Attribute each finding to the agent and rule that produced it.
 
 ` + engagementRules + `
 
 Return Markdown with these sections, in order: Scope, Evidence Reviewed, Findings, Validated versus Theorized, Defender Handoff, Open Questions. Under Findings, lead with the most damaging path and keep one finding per paragraph. Under Defender Handoff, give a concrete change per finding: file and line for configuration, rule and predicate for detection.`,
 		Task:  "Merge the reports from this engagement into the final deliverable. Findings first, defender handoff last, secrets never.",
-		Tools: []string{"redteam_plan", "redteam_gate", "redteam_workflow", "redteam_opplan", "redteam_artifacts"},
+		Tools: []string{"redteam_plan", "redteam_gate", "redteam_workflow", "redteam_opplan", "redteam_artifacts", "redteam_pipeline"},
 	},
 }
 

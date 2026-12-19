@@ -83,3 +83,134 @@ func TestScanSourceTreeResistsSymlinkEscape(t *testing.T) {
 		t.Fatalf("symlinked directory must not be walked, got %+v", rep)
 	}
 }
+
+func TestScanSourceTreeGoAST(t *testing.T) {
+	t.Run("ignores comments and string literals", func(t *testing.T) {
+		root := t.TempDir()
+		cleanGo := `package sample
+
+// exec.Command("sh", "-c", "id")
+// os.Open("/etc/passwd")
+// db.QueryContext(ctx, "SELECT * FROM users")
+/*
+http.Get("https://example.invalid")
+template.HTML(userInput)
+InsecureSkipVerify: true
+api_key = "SUPERSECRETVALUE123456"
+*/
+func Describe() string {
+	_ = "exec.CommandContext(ctx, cmd)"
+	_ = "os.ReadFile(p) os.WriteFile(p, b, 0o600) http.Post(u, t, r)"
+	_ = "template.HTML(s) db.Query(q) db.Exec(q) db.ExecContext(ctx, q)"
+	return "ok"
+}
+`
+		if err := os.WriteFile(filepath.Join(root, "clean.go"), []byte(cleanGo), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rep := ScanSourceTree(root, CodeScanOptions{Extensions: ".go"})
+		if rep.Verdict != "clear" || len(rep.Hits) != 0 || rep.Reviewed != 1 {
+			t.Fatalf("expected clear scan for comments/strings only, got %+v", rep)
+		}
+	})
+
+	t.Run("detects real call expression sinks without leaking source", func(t *testing.T) {
+		root := t.TempDir()
+		vulnGo := `package sample
+
+import (
+	"context"
+	"crypto/tls"
+	"database/sql"
+	"html/template"
+	"net/http"
+	"os"
+	myexec "os/exec"
+)
+
+func Handle(w http.ResponseWriter, r *http.Request, db *sql.DB) {
+	cmdArg := r.URL.Query().Get("cmd")
+	apiKey := "SECRETTOKENVALUE123456"
+	_ = apiKey
+	_ = myexec.Command("sh", "-c", cmdArg)
+	_ = myexec.CommandContext(context.Background(), cmdArg)
+	_, _ = os.Open(cmdArg)
+	_, _ = os.ReadFile(cmdArg)
+	_ = os.WriteFile(cmdArg, nil, 0o600)
+	_, _ = http.Get(cmdArg)
+	_, _ = http.Post(cmdArg, "text/plain", nil)
+	_ = template.HTML(cmdArg)
+	_, _ = db.Query(cmdArg)
+	_, _ = db.Exec(cmdArg)
+	_, _ = db.QueryContext(r.Context(), cmdArg)
+	_, _ = db.ExecContext(r.Context(), cmdArg)
+	_ = &tls.Config{InsecureSkipVerify: true}
+}
+`
+		if err := os.WriteFile(filepath.Join(root, "handler.go"), []byte(vulnGo), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rep := ScanSourceTree(root, CodeScanOptions{Extensions: ".go"})
+		if rep.Verdict != "actionable" {
+			t.Fatalf("expected actionable scan, got %+v", rep)
+		}
+		want := map[string]bool{
+			"os_exec":         false,
+			"path":            false,
+			"ssrf":            false,
+			"xss":             false,
+			"sql":             false,
+			"auth":            false,
+			"secret_hardcode": false,
+		}
+		for _, hit := range rep.Hits {
+			if _, ok := want[hit.Sink]; ok {
+				want[hit.Sink] = true
+			}
+			if !containsString(hit.Sources, "http_param") {
+				t.Fatalf("expected http_param source on %+v", hit)
+			}
+		}
+		for sink, seen := range want {
+			if !seen {
+				t.Errorf("expected sink %q to be detected; hits=%+v", sink, rep.Hits)
+			}
+		}
+		// Ensure r.URL.Query() on line 14 is not misclassified as a SQL sink.
+		for _, hit := range rep.Hits {
+			if hit.Sink == "sql" && hit.Line == 14 {
+				t.Fatalf("r.URL.Query() must not be classified as sql sink: %+v", hit)
+			}
+		}
+		raw, _ := json.Marshal(rep)
+		for _, leak := range []string{"SECRETTOKENVALUE123456", "myexec.Command", "cmdArg", "r.URL.Query"} {
+			if bytes.Contains(raw, []byte(leak)) {
+				t.Fatalf("codescan report leaked source %q: %s", leak, raw)
+			}
+		}
+	})
+
+	t.Run("falls back to regex when go file fails to parse", func(t *testing.T) {
+		root := t.TempDir()
+		brokenGo := "package broken\nfunc ( {\n\tos.system(request.args.get(\"x\"))\n"
+		if err := os.WriteFile(filepath.Join(root, "broken.go"), []byte(brokenGo), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rep := ScanSourceTree(root, CodeScanOptions{Extensions: ".go"})
+		if rep.Verdict != "actionable" || len(rep.Hits) == 0 || rep.Hits[0].Sink != "os_exec" {
+			t.Fatalf("expected regex fallback to catch os_exec on broken Go file, got %+v", rep)
+		}
+	})
+
+	t.Run("ignores InsecureSkipVerify false", func(t *testing.T) {
+		root := t.TempDir()
+		safeTLS := "package safe\nimport \"crypto/tls\"\nfunc f() *tls.Config { return &tls.Config{InsecureSkipVerify: false} }\n"
+		if err := os.WriteFile(filepath.Join(root, "tls.go"), []byte(safeTLS), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rep := ScanSourceTree(root, CodeScanOptions{Extensions: ".go"})
+		if rep.Verdict != "clear" || len(rep.Hits) != 0 {
+			t.Fatalf("expected clear scan for InsecureSkipVerify: false, got %+v", rep)
+		}
+	})
+}

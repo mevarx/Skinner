@@ -330,5 +330,8 @@ func RegisterTools(registry *tools.Registry, workspaceRoot string) error {
 			return err
 		}
 	}
+	if err := registry.Register(&PipelineTool{WorkspaceRoot: workspaceRoot}); err != nil {
+		return err
+	}
 	return registry.Register(&AgentsTool{})
 }
