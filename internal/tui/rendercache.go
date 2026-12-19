@@ -20,6 +20,7 @@ type renderedBlock struct {
 	hOffset  int
 	height   int
 	rendered string
+	groupKey string
 }
 
 // renderCache holds rendered transcript blocks in message order. It is a value
@@ -27,6 +28,9 @@ type renderedBlock struct {
 // array is shared through the slice header.
 type renderCache struct {
 	blocks []renderedBlock
+	// groups caches the compact header independently from child message renders,
+	// so collapsing a group never discards its expanded children from cache.
+	groups map[int]renderedBlock
 	// width is the epoch the cached renders belong to. A resize invalidates
 	// every block, because wrapping depends on the width.
 	width int
@@ -38,6 +42,7 @@ type renderCache struct {
 // reset drops every block, e.g. when the width epoch changes.
 func (c *renderCache) reset(width int) {
 	c.blocks = c.blocks[:0]
+	clear(c.groups)
 	c.width = width
 }
 
@@ -47,6 +52,7 @@ func (c *renderCache) reset(width int) {
 // unusable.
 func (c *renderCache) invalidate() {
 	c.blocks = c.blocks[:0]
+	clear(c.groups)
 	c.width = -1
 }
 
@@ -74,16 +80,50 @@ func (c *renderCache) store(i int, msg ChatMessage, width int, focused, expanded
 	c.blocks = append(c.blocks, b)
 }
 
-// trim drops blocks for messages that no longer exist.
-func (c *renderCache) trim(n int) {
-	if n >= len(c.blocks) {
-		return
+func (c *renderCache) lookupGroup(start int, msg ChatMessage, width int, focused, expanded bool, key string) (string, bool) {
+	b, ok := c.groups[start]
+	if ok && b.msg == msg && b.width == width && b.focused == focused && b.expanded == expanded && b.groupKey == key {
+		return b.rendered, true
 	}
-	c.blocks = c.blocks[:n]
+	return "", false
 }
 
-// renderMessages joins one cached block per message. Settled messages hit the
-// cache; only blocks whose message value changed since the last pass render.
+func (c *renderCache) storeGroup(start int, msg ChatMessage, width int, focused, expanded bool, key, rendered string) {
+	if c.groups == nil {
+		c.groups = make(map[int]renderedBlock)
+	}
+	c.groups[start] = renderedBlock{
+		msg: msg, width: width, focused: focused, expanded: expanded,
+		height: renderedHeight(rendered), rendered: rendered, groupKey: key,
+	}
+	c.renders++
+}
+
+// ensureSlot keeps message-indexed geometry aligned even when a collapsed
+// group renders only its independent header block.
+func (c *renderCache) ensureSlot(i int, msg ChatMessage, width int) {
+	for len(c.blocks) <= i {
+		c.blocks = append(c.blocks, renderedBlock{})
+	}
+	if c.blocks[i].msg != msg {
+		c.blocks[i] = renderedBlock{msg: msg, width: width, groupKey: "collapsed-group-child"}
+	}
+}
+
+// trim drops blocks for messages that no longer exist.
+func (c *renderCache) trim(n int) {
+	if n < len(c.blocks) {
+		c.blocks = c.blocks[:n]
+	}
+	for i := range c.groups {
+		if i >= n {
+			delete(c.groups, i)
+		}
+	}
+}
+
+// renderMessages joins cached transcript blocks. Adjacent settled exploration
+// results share one compact group block until the user expands that group.
 func (m *Model) renderMessages() string {
 	if len(m.messages) == 0 {
 		m.cache.trim(0)
@@ -108,10 +148,59 @@ func (m *Model) renderMessages() string {
 		focus = len(m.messages) - 1
 	}
 	// focus < 0 means no highlight (esc cleared the selection).
-	parts := make([]string, len(m.messages))
+	parts := make([]string, 0, len(m.messages))
 	spans := make([]itemSpan, len(m.messages))
 	start := 0
-	for i, msg := range m.messages {
+	for i := 0; i < len(m.messages); {
+		msg := m.messages[i]
+		if group, ok := explorationGroupStarting(m.messages, i); ok {
+			expanded := m.explorationGroupExpanded(group.start)
+			groupFocused := focus >= group.start && focus <= group.end
+			if !expanded && groupFocused {
+				focus = group.start
+				m.focusedItem = group.start
+			}
+			headerFocused := groupFocused && !expanded
+			header, cached := m.cache.lookupGroup(group.start, msg, m.width, headerFocused, expanded, group.summary)
+			if !cached {
+				header = m.renderExplorationGroupHeader(group, expanded, headerFocused)
+				m.cache.storeGroup(group.start, msg, m.width, headerFocused, expanded, group.summary, header)
+			}
+			parts = append(parts, header)
+			headerHeight := m.cache.groups[group.start].height
+			groupStart := start
+			start += headerHeight
+			if !expanded {
+				for child := group.start; child <= group.end; child++ {
+					m.cache.ensureSlot(child, m.messages[child], m.width)
+				}
+				spans[group.start] = itemSpan{start: groupStart, lines: headerHeight}
+				for child := group.start + 1; child <= group.end; child++ {
+					spans[child] = itemSpan{start: groupStart}
+				}
+				i = group.end + 1
+				continue
+			}
+			for child := group.start; child <= group.end; child++ {
+				childMsg := m.messages[child]
+				focused := child == focus
+				off := m.hOffset[child]
+				var rendered string
+				if r, ok := m.cache.lookup(child, childMsg, m.width, focused, true, off); ok {
+					rendered = r
+				} else {
+					rendered = m.renderExplorationChild(child, childMsg, focused)
+					m.cache.store(child, childMsg, m.width, focused, true, off, rendered)
+				}
+				parts = append(parts, rendered)
+				h := m.cache.blocks[child].height
+				spans[child] = itemSpan{start: start, lines: h}
+				start += h
+			}
+			i = group.end + 1
+			continue
+		}
+
 		focused := i == focus
 		expanded := m.expanded[i] || m.liveTail(i, msg)
 		off := m.hOffset[i]
@@ -122,11 +211,12 @@ func (m *Model) renderMessages() string {
 			rendered = m.renderChatItemView(i, msg, focused)
 			m.cache.store(i, msg, m.width, focused, expanded, off, rendered)
 		}
-		parts[i] = rendered
+		parts = append(parts, rendered)
 		// Height is cached with the block, so a settled item costs no re-scan.
 		h := m.cache.blocks[i].height
 		spans[i] = itemSpan{start: start, lines: h}
 		start += h
+		i++
 	}
 	m.spans = spans
 	m.cache.trim(len(m.messages))

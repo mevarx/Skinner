@@ -76,7 +76,10 @@ func (m *Model) activeToolName() string {
 	if newest == nil || newest.index < 0 || newest.index >= len(m.messages) {
 		return ""
 	}
-	raw := safetext.Sanitize(m.messages[newest.index].Label)
+	raw := strings.TrimPrefix(safetext.Sanitize(m.messages[newest.index].Label), "🔧 ")
+	if newest.target != "" {
+		raw += "  " + newest.target
+	}
 	return strings.Join(strings.Fields(raw), " ")
 }
 
