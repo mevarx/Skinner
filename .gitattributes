@@ -15,6 +15,7 @@ Makefile text=auto eol=lf
 LICENSE  text=auto eol=lf
 .gitattributes text eol=lf
 .gitignore text=auto eol=lf
+PKGBUILD text eol=lf
 
 # Binaries must never be line-ending translated.
 *.exe   binary
