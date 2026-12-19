@@ -207,3 +207,54 @@ func writeOversizedSearchLine(t *testing.T, path string) {
 		t.Fatalf("failed to write test file: %v", err)
 	}
 }
+
+func TestCodeSearchTool_HardlinkOutsideSubdirBlocked(t *testing.T) {
+	dir := t.TempDir()
+	t.Cleanup(func() { InvalidateSensitiveIdentityCache(dir) })
+
+	secret := filepath.Join(dir, ".env")
+	if err := os.WriteFile(secret, []byte("SECRET_HARDLINK_TOKEN=xyz\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	subDir := filepath.Join(dir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	alias := filepath.Join(subDir, "alias.txt")
+	if err := os.Link(secret, alias); err != nil {
+		t.Skipf("hardlinks unavailable: %v", err)
+	}
+
+	safe := filepath.Join(subDir, "safe.txt")
+	if err := os.WriteFile(safe, []byte("SECRET_HARDLINK_TOKEN=xyz\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tool := &CodeSearchTool{
+		WorkspaceRoot:    dir,
+		SensitiveMatcher: ignore.NewSensitiveMatcher(nil, nil),
+	}
+
+	args, _ := json.Marshal(codeSearchArgs{Query: "SECRET_HARDLINK_TOKEN", Path: "sub"})
+	res, err := tool.Execute(context.Background(), args)
+	if err != nil || res.Error != "" {
+		t.Fatalf("unexpected error: %v, %s", err, res.Error)
+	}
+	if strings.Contains(res.Output, "alias.txt") {
+		t.Errorf("expected hardlink alias.txt to be blocked, got:\n%s", res.Output)
+	}
+	if !strings.Contains(res.Output, "safe.txt") {
+		t.Errorf("expected safe.txt to be included, got:\n%s", res.Output)
+	}
+
+	fileArgs, _ := json.Marshal(codeSearchArgs{Query: "SECRET_HARDLINK_TOKEN", Path: "sub/alias.txt"})
+	fileRes, err := tool.Execute(context.Background(), fileArgs)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(fileRes.Error, "access denied") {
+		t.Errorf("expected direct search on hardlink alias.txt to be denied, got: %+v", fileRes)
+	}
+}

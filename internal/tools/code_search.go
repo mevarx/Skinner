@@ -145,7 +145,11 @@ func (c *CodeSearchTool) Execute(ctx context.Context, args json.RawMessage) (Res
 		resolvedRoot = rootDir
 	}
 	if c.SensitiveMatcher != nil {
-		blockedIDs = SensitiveIdentitySet(rootDir, c.SensitiveMatcher)
+		identityRoot := c.WorkspaceRoot
+		if identityRoot == "" {
+			identityRoot = rootDir
+		}
+		blockedIDs = SensitiveIdentitySet(identityRoot, c.SensitiveMatcher)
 	}
 
 	// checkFile enforces workspace confinement, sensitive checks, and hardlink-identity blocking.

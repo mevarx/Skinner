@@ -106,6 +106,14 @@ func CheckSensitiveFile(m *ignore.SensitiveMatcher, path string, isDir bool) (bo
 	if pattern := m.IsSensitive(canonicalPathForSensitiveCheck(path)); pattern != "" {
 		return true, `access denied: matches sensitive file pattern "` + pattern + `"`, nil
 	}
+	if resolved, err := resolveExistingAncestor(path); err == nil && resolved != path {
+		if m.IsIgnored(resolved, isDir) {
+			return true, "file is ignored by ignore rules (.skinnerignore/.gitignore)", nil
+		}
+		if pattern := m.IsSensitive(canonicalPathForSensitiveCheck(resolved)); pattern != "" {
+			return true, `access denied: matches sensitive file pattern "` + pattern + `"`, nil
+		}
+	}
 	return false, "", nil
 }
 

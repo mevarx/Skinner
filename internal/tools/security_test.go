@@ -206,3 +206,50 @@ func TestSecurity_ShellExecutionBounded(t *testing.T) {
 		t.Errorf("expected output truncation, got: %q", resLong.Output)
 	}
 }
+
+func TestSecurity_CheckSensitiveFileSymlinkBypass(t *testing.T) {
+	wsDir := t.TempDir()
+	envFile := filepath.Join(wsDir, ".env")
+	ignoredFile := filepath.Join(wsDir, "ignored.txt")
+	safeFile := filepath.Join(wsDir, "safe.txt")
+	ignoreRules := filepath.Join(wsDir, ".skinnerignore")
+
+	for _, f := range []struct {
+		path    string
+		content string
+	}{
+		{envFile, "SECRET=1"},
+		{ignoredFile, "IGNORED=1"},
+		{safeFile, "SAFE=1"},
+		{ignoreRules, "ignored.txt\n"},
+	} {
+		if err := os.WriteFile(f.path, []byte(f.content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	envLink := filepath.Join(wsDir, "env_link.txt")
+	if err := os.Symlink(".env", envLink); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	ignoredLink := filepath.Join(wsDir, "ignored_link.txt")
+	if err := os.Symlink("ignored.txt", ignoredLink); err != nil {
+		t.Fatalf("symlink ignored.txt failed: %v", err)
+	}
+	safeLink := filepath.Join(wsDir, "safe_link.txt")
+	if err := os.Symlink("safe.txt", safeLink); err != nil {
+		t.Fatalf("symlink safe.txt failed: %v", err)
+	}
+
+	matcher := ignore.NewSensitiveMatcher(ignore.LoadMatcher(wsDir), nil)
+
+	if blocked, reason, err := CheckSensitiveFile(matcher, envLink, false); !blocked || err != nil || !strings.Contains(reason, "sensitive file pattern") {
+		t.Errorf("expected symlink to .env to be blocked as sensitive, got blocked=%v reason=%q err=%v", blocked, reason, err)
+	}
+	if blocked, reason, err := CheckSensitiveFile(matcher, ignoredLink, false); !blocked || err != nil || !strings.Contains(reason, "ignored") {
+		t.Errorf("expected symlink to ignored.txt to be blocked as ignored, got blocked=%v reason=%q err=%v", blocked, reason, err)
+	}
+	if blocked, reason, err := CheckSensitiveFile(matcher, safeLink, false); blocked || err != nil {
+		t.Errorf("expected symlink to safe.txt to be allowed, got blocked=%v reason=%q err=%v", blocked, reason, err)
+	}
+}
