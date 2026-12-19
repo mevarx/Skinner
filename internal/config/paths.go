@@ -54,6 +54,16 @@ func LogFilePath() string {
 	return filepath.Join(LogDir(), "skinner.log")
 }
 
+// MemoryDBPath stores cross-session persistent memories (owner-only SQLite).
+func MemoryDBPath() string {
+	return filepath.Join(DataDir(), "memory.db")
+}
+
+// RedTeamLedgerDBPath stores the persistent red-team finding ledger (owner-only SQLite).
+func RedTeamLedgerDBPath() string {
+	return filepath.Join(DataDir(), "redteam_ledger.db")
+}
+
 func ConfigFilePath() string {
 	return filepath.Join(ConfigDir(), "config.toml")
 }

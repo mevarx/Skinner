@@ -791,3 +791,103 @@ func TestConfig_SandboxDefaultsAndRoundTrip(t *testing.T) {
 		t.Fatalf("sandbox config did not round-trip: %+v", loaded.Sandbox)
 	}
 }
+
+func TestAllGatewaysIncludesMistralVibeOpenCodeGoCommandCode(t *testing.T) {
+	t.Run("url validation", func(t *testing.T) {
+		for _, provider := range []string{"mistral_vibe", "opencode_go", "commandcode"} {
+			t.Run(provider, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "config.toml")
+				contents := "[provider." + provider + "]\nbase_url = \"http://evil.example/v1\"\n"
+				if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+					t.Fatalf("write failed: %v", err)
+				}
+				_, err := LoadFromPath(path)
+				wantErr := `provider "` + provider + `"`
+				if err == nil || !strings.Contains(err.Error(), wantErr) {
+					t.Fatalf("expected error containing %q, got %v", wantErr, err)
+				}
+			})
+		}
+	})
+
+	t.Run("secret env names", func(t *testing.T) {
+		cfg := DefaultConfig()
+		cfg.Provider.MistralVibe.APIKeyEnv = "MISTRAL_VIBE_TEST_KEY"
+		cfg.Provider.OpenCodeGo.APIKeyEnv = "OPENCODE_GO_TEST_KEY"
+		cfg.Provider.CommandCode.APIKeyEnv = "COMMANDCODE_TEST_KEY"
+
+		seen := make(map[string]bool)
+		for _, name := range SecretEnvNames(cfg) {
+			seen[name] = true
+		}
+		for _, want := range []string{"MISTRAL_VIBE_TEST_KEY", "OPENCODE_GO_TEST_KEY", "COMMANDCODE_TEST_KEY"} {
+			if !seen[want] {
+				t.Errorf("SecretEnvNames missing %q", want)
+			}
+		}
+
+		defSeen := make(map[string]bool)
+		for _, name := range SecretEnvNames(DefaultConfig()) {
+			defSeen[name] = true
+		}
+		for _, want := range []string{"MISTRAL_API_KEY", "OPENCODE_API_KEY", "CMD_API_KEY"} {
+			if !defSeen[want] {
+				t.Errorf("default SecretEnvNames missing %q", want)
+			}
+		}
+	})
+
+	t.Run("inline api key warnings", func(t *testing.T) {
+		cfg := DefaultConfig()
+		cfg.Provider.MistralVibe.APIKey = "mv-secret"
+		cfg.Provider.OpenCodeGo.APIKey = "oc-secret"
+		cfg.Provider.CommandCode.APIKey = "cc-secret"
+
+		joined := strings.Join(InlineAPIKeyWarnings(cfg), "\n")
+		for _, want := range []string{"mistral_vibe:", "opencode_go:", "commandcode:"} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("InlineAPIKeyWarnings missing %q, got %q", want, joined)
+			}
+		}
+		for _, secret := range []string{"mv-secret", "oc-secret", "cc-secret"} {
+			if strings.Contains(joined, secret) {
+				t.Errorf("InlineAPIKeyWarnings leaked secret value in %q", joined)
+			}
+		}
+	})
+
+	t.Run("reasoning effort rejected", func(t *testing.T) {
+		for _, provider := range []string{"mistral_vibe", "opencode_go", "commandcode"} {
+			cfg := DefaultConfig()
+			src := "[provider." + provider + "]\nreasoning_effort = 'low'\n"
+			if err := decodeConfig([]byte(src), &cfg, "test.toml"); err == nil {
+				t.Errorf("expected reasoning_effort error for %s", provider)
+			}
+		}
+	})
+}
+
+func TestConfig_MemoryDefaultsAndStrictDecode(t *testing.T) {
+	cfg := DefaultConfig()
+	if !cfg.Memory.Enabled || !cfg.Memory.SelfImprove || cfg.Memory.MaxRecallItems != 6 || cfg.Memory.MaxPromptBytes != 3072 {
+		t.Fatalf("unexpected memory defaults: %+v", cfg.Memory)
+	}
+
+	path := filepath.Join(t.TempDir(), "config.toml")
+	src := "[memory]\nenabled = true\nself_improve = false\nmax_recall_items = 10\nmax_prompt_bytes = 4096\n"
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadFromPath(path)
+	if err != nil {
+		t.Fatalf("load failed: %v", err)
+	}
+	if !loaded.Memory.Enabled || loaded.Memory.SelfImprove || loaded.Memory.MaxRecallItems != 10 || loaded.Memory.MaxPromptBytes != 4096 {
+		t.Fatalf("unexpected loaded memory config: %+v", loaded.Memory)
+	}
+
+	bad := DefaultConfig()
+	if err := decodeConfig([]byte("[memory]\nunknown_key = true\n"), &bad, "test.toml"); err == nil {
+		t.Fatal("expected unknown [memory] key to fail strict decode")
+	}
+}

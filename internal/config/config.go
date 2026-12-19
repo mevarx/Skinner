@@ -24,6 +24,7 @@ type Config struct {
 	Tools       ToolsConfig       `toml:"tools"`
 	Sandbox     SandboxConfig     `toml:"sandbox"`
 	Context     ContextConfig     `toml:"context"`
+	Memory      MemoryConfig      `toml:"memory"`
 	TUI         TUIConfig         `toml:"tui"`
 	MCP         MCPConfig         `toml:"mcp"`
 	// Hooks configures the hook engine: [[hooks.PreToolUse]] etc. with
@@ -77,6 +78,20 @@ type ContextConfig struct {
 	// preserves. Zero or negative uses the built-in default of 20000; it does
 	// not affect manual /compact, which stays at two turns.
 	KeepRecentTokens int `toml:"keep_recent_tokens"`
+}
+
+// MemoryConfig controls cross-session persistent memory and deterministic
+// post-turn self-improvement.
+type MemoryConfig struct {
+	// Enabled turns on the SQLite persistent memory store and memory_* tools.
+	Enabled bool `toml:"enabled"`
+	// SelfImprove turns on deterministic post-turn reflection (outcome
+	// reinforcement and sanitized lesson extraction).
+	SelfImprove bool `toml:"self_improve"`
+	// MaxRecallItems caps how many memories are injected per turn.
+	MaxRecallItems int `toml:"max_recall_items"`
+	// MaxPromptBytes caps the formatted memory block injected into prompts.
+	MaxPromptBytes int `toml:"max_prompt_bytes"`
 }
 
 // ProviderConfig specifies provider settings.
@@ -383,6 +398,12 @@ func DefaultConfig() Config {
 			// agent package without a cycle, so the value is repeated here.
 			KeepRecentTokens: 20000,
 		},
+		Memory: MemoryConfig{
+			Enabled:        true,
+			SelfImprove:    true,
+			MaxRecallItems: 6,
+			MaxPromptBytes: 3072,
+		},
 		TUI: TUIConfig{
 			Motion: TUIMotionAuto,
 			// Render-on-arrival behavior: streamed
@@ -435,6 +456,7 @@ func allGateways(p ProviderConfig) []namedGateway {
 		{"hermes", p.Hermes},
 		{"xai", p.XAI},
 		{"mistral", p.Mistral},
+		{"mistral_vibe", p.MistralVibe},
 		{"minimax", p.MiniMax},
 		{"deepseek", p.DeepSeek},
 		{"together", p.Together},
@@ -442,6 +464,8 @@ func allGateways(p ProviderConfig) []namedGateway {
 		{"cerebras", p.Cerebras},
 		{"zhipu", p.Zhipu},
 		{"nvidia", p.Nvidia},
+		{"opencode_go", p.OpenCodeGo},
+		{"commandcode", p.CommandCode},
 	}
 
 	customNames := make([]string, 0, len(p.Custom))
@@ -617,12 +641,7 @@ func decodeConfig(data []byte, cfg *Config, path string) error {
 	if cfg.Tools.VerifyOnCompletion && strings.TrimSpace(cfg.Tools.VerifyCommand) == "" {
 		return fmt.Errorf("config file %s: tools.verify_on_completion requires tools.verify_command", path)
 	}
-	gateways := append(allGateways(cfg.Provider),
-		namedGateway{"mistral_vibe", cfg.Provider.MistralVibe},
-		namedGateway{"opencode_go", cfg.Provider.OpenCodeGo},
-		namedGateway{"commandcode", cfg.Provider.CommandCode},
-	)
-	for _, gateway := range gateways {
+	for _, gateway := range allGateways(cfg.Provider) {
 		effort := gateway.cfg.ReasoningEffort
 		if effort == "" {
 			continue
