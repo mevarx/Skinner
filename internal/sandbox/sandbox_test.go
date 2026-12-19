@@ -379,3 +379,173 @@ func TestClientEnvDropsApplicationSecrets(t *testing.T) {
 		t.Fatalf("client environment dropped DOCKER_HOST: %s", joined)
 	}
 }
+
+type funcRunner func(ctx context.Context, binary string, args []string, stdout, stderr io.Writer) (int, error)
+
+func (f funcRunner) Run(ctx context.Context, binary string, args []string, stdout, stderr io.Writer) (int, error) {
+	return f(ctx, binary, args, stdout, stderr)
+}
+
+func TestImageIDPropagationInCheck(t *testing.T) {
+	makeEngine := func(inspectOut string, code int) *Engine {
+		return &Engine{
+			LookPath: func(name string) (string, error) {
+				if name == "docker" {
+					return "/usr/bin/docker", nil
+				}
+				return "", errors.New("not found")
+			},
+			Runner: funcRunner(func(_ context.Context, _ string, args []string, stdout, stderr io.Writer) (int, error) {
+				if len(args) >= 2 && args[0] == "image" && args[1] == "inspect" {
+					if code != 0 {
+						_, _ = io.WriteString(stderr, "Error: No such image")
+						return code, &ExitError{Code: code}
+					}
+					_, _ = io.WriteString(stdout, inspectOut)
+					return 0, nil
+				}
+				return 0, nil
+			}),
+		}
+	}
+
+	const wantID = "sha256:0123456789abcdef0123456789abcdef"
+	ready := makeEngine(wantID+"\r\n", 0).Check(context.Background(), BackendDocker, "alpine:3.20")
+	if ready.Verdict != "ready" || !ready.ImagePresent || ready.ImageID != wantID {
+		t.Fatalf("unexpected ready report: %+v", ready)
+	}
+	encoded, err := json.Marshal(ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"image_id":"`+wantID+`"`) {
+		t.Fatalf("check report json missing image_id: %s", encoded)
+	}
+
+	empty := makeEngine("  \n", 0).Check(context.Background(), BackendDocker, "alpine:3.20")
+	if empty.Verdict != "ready" || !empty.ImagePresent || empty.ImageID != "" {
+		t.Fatalf("expected empty image id when inspect stdout is blank: %+v", empty)
+	}
+	encoded, err = json.Marshal(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), `"image_id"`) {
+		t.Fatalf("check report json must omit empty image_id: %s", encoded)
+	}
+
+	truncated := makeEngine(strings.Repeat("a", 5000), 0).Check(context.Background(), BackendDocker, "alpine:3.20")
+	if truncated.ImageID != "" {
+		t.Fatalf("truncated inspect output must not record a partial image id: %+v", truncated)
+	}
+
+	missing := makeEngine(wantID, 1).Check(context.Background(), BackendDocker, "alpine:3.20")
+	if missing.Verdict != "unavailable" || missing.ImagePresent || missing.ImageID != "" {
+		t.Fatalf("missing image report must not set image id: %+v", missing)
+	}
+}
+
+func TestImageIDPropagationInRun(t *testing.T) {
+	root := t.TempDir()
+	makeEngine := func(inspectOut string) *Engine {
+		return &Engine{
+			LookPath: func(name string) (string, error) {
+				if name == "docker" {
+					return "/usr/bin/docker", nil
+				}
+				return "", errors.New("not found")
+			},
+			Runner: funcRunner(func(_ context.Context, _ string, args []string, stdout, _ io.Writer) (int, error) {
+				if len(args) >= 2 && args[0] == "image" && args[1] == "inspect" {
+					_, _ = io.WriteString(stdout, inspectOut)
+					return 0, nil
+				}
+				return 0, nil
+			}),
+		}
+	}
+
+	const wantID = "sha256:fedcba9876543210fedcba9876543210"
+	result, err := makeEngine(wantID+"\n").Run(context.Background(), Spec{Image: "alpine:3.20", Workspace: root, Command: []string{"id"}}, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ImageID != wantID {
+		t.Fatalf("result.ImageID = %q, want %q", result.ImageID, wantID)
+	}
+	foundNote := false
+	for _, note := range result.Notes {
+		if strings.Contains(note, wantID) {
+			foundNote = true
+		}
+	}
+	if !foundNote {
+		t.Fatalf("result.Notes missing verified image id note: %v", result.Notes)
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"image_id":"`+wantID+`"`) {
+		t.Fatalf("result json missing image_id: %s", encoded)
+	}
+
+	empty, err := makeEngine("").Run(context.Background(), Spec{Image: "alpine:3.20", Workspace: root, Command: []string{"id"}}, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.ImageID != "" {
+		t.Fatalf("expected empty ImageID, got %q", empty.ImageID)
+	}
+	for _, note := range empty.Notes {
+		if strings.Contains(note, "verified local image id") {
+			t.Fatalf("unexpected verified image id note when ImageID is empty: %v", empty.Notes)
+		}
+	}
+	encoded, err = json.Marshal(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), `"image_id"`) {
+		t.Fatalf("result json must omit empty image_id: %s", encoded)
+	}
+}
+
+func TestForceRemoveUsesFreshContextOnCancellation(t *testing.T) {
+	root := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rmSawLiveCtx := false
+	rmCalled := false
+	engine := &Engine{
+		LookPath: func(name string) (string, error) {
+			if name == "docker" {
+				return "/usr/bin/docker", nil
+			}
+			return "", errors.New("not found")
+		},
+		Runner: funcRunner(func(callCtx context.Context, _ string, args []string, stdout, _ io.Writer) (int, error) {
+			if len(args) >= 2 && args[0] == "image" && args[1] == "inspect" {
+				_, _ = io.WriteString(stdout, "sha256:canceltest\n")
+				return 0, nil
+			}
+			if len(args) >= 2 && args[0] == "rm" && args[1] == "-f" {
+				rmCalled = true
+				rmSawLiveCtx = callCtx.Err() == nil
+				return 0, nil
+			}
+			cancel()
+			return -1, context.Canceled
+		}),
+	}
+	result, err := engine.Run(ctx, Spec{Image: "alpine:3.20", Workspace: root, Command: []string{"sleep", "10"}}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "cancelled") {
+		t.Fatalf("expected cancellation error, got %v", err)
+	}
+	if !rmCalled || !rmSawLiveCtx {
+		t.Fatalf("forceRemove must run with a fresh non-cancelled context (called=%v live=%v)", rmCalled, rmSawLiveCtx)
+	}
+	if result.ImageID != "sha256:canceltest" {
+		t.Fatalf("cancelled run lost verified ImageID: %+v", result)
+	}
+}

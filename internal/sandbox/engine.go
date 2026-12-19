@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mevarx/Skinner/internal/tools"
 )
 
 // Runner starts one container-client invocation. Tests inject a fake; the
@@ -40,6 +42,9 @@ type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, binary string, args []string, stdout, stderr io.Writer) (int, error) {
 	cmd := exec.CommandContext(ctx, binary, args...)
+	tools.ConfigureProcessGroup(cmd)
+	cmd.Cancel = func() error { return tools.TerminateProcessGroup(cmd) }
+	cmd.WaitDelay = 500 * time.Millisecond
 	cmd.Env = clientEnv()
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -135,6 +140,7 @@ type CheckReport struct {
 	Backend      string   `json:"backend,omitempty"`
 	BackendPath  string   `json:"backend_path,omitempty"`
 	Image        string   `json:"image,omitempty"`
+	ImageID      string   `json:"image_id,omitempty"`
 	ImagePresent bool     `json:"image_present"`
 	Gaps         []string `json:"gaps,omitempty"`
 	Notes        []string `json:"notes,omitempty"`
@@ -163,21 +169,23 @@ func (e *Engine) Check(ctx context.Context, preferred, image string) CheckReport
 		report.Gaps = append(report.Gaps, "image reference contains unsupported characters")
 		return report
 	}
-	if err := e.imagePresent(ctx, backend, report.Image); err != nil {
+	imageID, err := e.imagePresent(ctx, backend, report.Image)
+	if err != nil {
 		report.Verdict = "unavailable"
 		report.Gaps = append(report.Gaps, err.Error())
 		report.Notes = append(report.Notes, "pull the image explicitly outside Skinner; the sandbox never pulls")
 		return report
 	}
+	report.ImageID = imageID
 	report.ImagePresent = true
 	report.Verdict = "ready"
 	report.Notes = append(report.Notes, "command execution still requires explicit approval and a disposable workspace copy")
 	return report
 }
 
-func (e *Engine) imagePresent(ctx context.Context, backend Backend, image string) error {
+func (e *Engine) imagePresent(ctx context.Context, backend Backend, image string) (string, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return "", err
 	}
 	runner := e.Runner
 	if runner == nil {
@@ -189,13 +197,13 @@ func (e *Engine) imagePresent(ctx context.Context, backend Backend, image string
 	stderr := &cappedBuffer{limit: 4096}
 	code, err := runner.Run(checkCtx, backend.Path, []string{"image", "inspect", "--format", "{{.Id}}", image}, stdout, stderr)
 	if checkCtx.Err() == context.DeadlineExceeded {
-		return errors.New("image check timed out; the local container service may be unavailable")
+		return "", errors.New("image check timed out; the local container service may be unavailable")
 	}
 	if checkCtx.Err() != nil {
-		return checkCtx.Err()
+		return "", checkCtx.Err()
 	}
 	if err != nil && code < 0 {
-		return fmt.Errorf("container backend could not inspect the image: %v", err)
+		return "", fmt.Errorf("container backend could not inspect the image: %v", err)
 	}
 	if code != 0 {
 		detail := strings.TrimSpace(stderr.String())
@@ -205,9 +213,12 @@ func (e *Engine) imagePresent(ctx context.Context, backend Backend, image string
 		if detail == "" {
 			detail = "not present locally"
 		}
-		return fmt.Errorf("image %q is not present locally (%s)", image, truncateText(detail, 200))
+		return "", fmt.Errorf("image %q is not present locally (%s)", image, truncateText(detail, 200))
 	}
-	return nil
+	if stdout.truncated {
+		return "", nil
+	}
+	return strings.TrimSpace(stdout.String()), nil
 }
 
 // Result describes a completed sandbox run. Command output is streamed to the
@@ -216,6 +227,7 @@ type Result struct {
 	Check             string   `json:"check"`
 	Backend           string   `json:"backend"`
 	Image             string   `json:"image"`
+	ImageID           string   `json:"image_id,omitempty"`
 	ExitCode          int      `json:"exit_code"`
 	TimedOut          bool     `json:"timed_out,omitempty"`
 	Truncated         bool     `json:"truncated,omitempty"`
@@ -241,7 +253,8 @@ func (e *Engine) Run(ctx context.Context, spec Spec, stdout, stderr io.Writer) (
 	if err != nil {
 		return Result{}, err
 	}
-	if err := e.imagePresent(ctx, backend, normalized.Image); err != nil {
+	imageID, err := e.imagePresent(ctx, backend, normalized.Image)
+	if err != nil {
 		return Result{}, err
 	}
 	tempRoot, err := os.MkdirTemp("", "skinner-sandbox-")
@@ -265,11 +278,14 @@ func (e *Engine) Run(ctx context.Context, spec Spec, stdout, stderr io.Writer) (
 	errWriter := &limitWriter{dst: stderr, limit: normalized.MaxOutputBytes}
 	code, runErr := e.runner().Run(runCtx, backend.Path, args, outWriter, errWriter)
 	result := Result{
-		Check: "sandbox-run", Backend: backend.Name, Image: normalized.Image,
+		Check: "sandbox-run", Backend: backend.Name, Image: normalized.Image, ImageID: imageID,
 		ExitCode: code, Truncated: outWriter.truncated || errWriter.truncated,
 		FilesCopied: stats.Files, BytesCopied: stats.Bytes,
 		SkippedSymlinks: stats.SkippedSymlinks, SkippedLargeFiles: stats.SkippedLargeFiles,
 		SkippedBlocked: stats.SkippedBlocked,
+	}
+	if imageID != "" {
+		result.Notes = append(result.Notes, fmt.Sprintf("verified local image id %s", imageID))
 	}
 	if stats.SkippedSymlinks > 0 {
 		result.Notes = append(result.Notes, "symlinks were not copied; the sandbox workspace is incomplete for symlinked paths")
