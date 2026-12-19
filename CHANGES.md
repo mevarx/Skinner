@@ -1,5 +1,16 @@
 # Skinner Changelog
 
+## v0.3.1
+
+Brings the Perrin v0.9.5 TUI workflow and rendering improvements to Skinner while keeping Skinner's own themes, straw-hat skull companion, and field-terminal branding.
+
+### Highlights
+
+- **Collapsible Exploration Groups (`Space` in chat)**: Consecutive settled read-only discovery results (`file_read`, `code_search`, `memory_search`, `skill_view`) collapse into a single summary header (`▸ N explorations · ...  Space to expand`) that toggles with `Space`. Diff-bearing and non-settled results stay individual, and chat navigation skips collapsed children.
+- **Full-Width Transcript & `Ctrl+B` Workspace Sidebar**: Skinner now opens with a full-width transcript. Press `Ctrl+B` in terminals ≥120×30 to toggle the workspace sidebar, which now prioritizes workspace, git changes (nested-workspace safe with `-- .`, sanitized paths, 5s timeout), plan, and workers above diagnostics.
+- **Approval Dialog & Command Palette Redesign**: Approval modals organize content into `ACTION`, `SCOPE`, `SESSION GRANTS`, and `DETAILS` sections with explicit scope explanations and hotkeyed decision buttons (`› Approve once [y]`, `Deny [n]`). The command palette labels what `Enter` will do (`Runs immediately`, `Opens theme picker`, `Opens session picker`, `Opens provider setup`, `Stages at prompt · Usage: ...`) and supports `Home`/`End`/`PgUp`/`PgDn` while filtering.
+- **Worker Inspector, Dynamic Composer, Markdown & Diffs**: `Ctrl+A` worker inspector now places state, verification, and compact summary above action history. The composer grows dynamically up to 8 rows with wrapped/pasted text, the companion displays the active file path next to running tools, `Ctrl+End latest` appears when scrolled up, markdown lists keep bullet/number prefixes, and inline/split diffs include a `Δ Changes` heading.
+
 ## v0.3.0
 
 Adds cross-session persistent memory with deterministic self-improvement, a red-team finding ledger and OPPLAN handoff pipeline, Go AST source scanning, offline evaluation tests, and Arch Linux/Wayland support.
