@@ -4,8 +4,9 @@ $root = Split-Path -Parent $PSScriptRoot
 $vendor = Join-Path $root 'vendor'
 if (-not $Version) {
   $tag = & gh release view --repo mevarx/Skinner --json tagName --jq .tagName 2>$null
-  if ($LASTEXITCODE -eq 0 -and $tag) { $Version = $tag.TrimStart('v') }
+  if ($LASTEXITCODE -eq 0 -and $tag) { $Version = $tag }
 }
+$Version = $Version.TrimStart('v')
 if (-not $Version) { throw "could not resolve release version; pass -Version" }
 # keep package.json in lockstep with the fetched binaries
 $pkgPath = Join-Path $root 'package.json'
@@ -51,6 +52,11 @@ try {
   }
   if ($checksums.Count -eq 0) { throw "no checksums parsed from $base/checksums.txt" }
 
+  if (Test-Path -LiteralPath $vendor) {
+    Get-ChildItem -LiteralPath $vendor -Force | Remove-Item -Recurse -Force
+  }
+  New-Item -ItemType Directory -Force -Path $vendor | Out-Null
+
   foreach ($dir in $assets.Keys) {
     $asset = $assets[$dir]
     if (-not $checksums.ContainsKey($asset)) {
@@ -80,15 +86,23 @@ try {
     if ($asset.EndsWith('.zip')) {
         Expand-Archive $tmp -DestinationPath $dest -Force
     } else {
-        # bsdtar on Windows treats the "C:" of an absolute path as a remote
-        # host ("Cannot connect to C:"); extract from a relative copy instead.
-        $rel = Join-Path '.' $asset
-        Copy-Item -LiteralPath $tmp -Destination $rel -Force
+        # bsdtar on Windows treats the "C:" of an absolute archive path as a
+        # remote host ("Cannot connect to C:"); invoke tar from $tmpRoot with
+        # the relative asset filename instead of copying into the repo.
+        Push-Location $tmpRoot
         try {
-            & $tarPath -xzf $rel -C $dest $binName 2>$null
-            if (-not (Test-Path $binPath)) { & $tarPath -xzf $rel -C $dest }
+            & $tarPath -xzf $asset -C $dest $binName 2>$null
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $binPath)) {
+                & $tarPath -xzf $asset -C $dest
+                if ($LASTEXITCODE -ne 0) {
+                    throw "tar failed to extract $asset (exit code $LASTEXITCODE)"
+                }
+            }
         } finally {
-            Remove-Item -LiteralPath $rel -Force -ErrorAction SilentlyContinue
+            Pop-Location
+        }
+        if (-not (Test-Path -LiteralPath $binPath)) {
+            throw "expected binary $binPath not found after extracting $asset"
         }
     }
   }
