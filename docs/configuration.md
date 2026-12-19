@@ -21,6 +21,7 @@ The **Added** column names the release that introduced a key (`v0.7.5`, `v0.8.0`
 - [`[tools.shell]`](#toolsshell)
 - [`[sandbox]`](#sandbox)
 - [`[context]`](#context)
+- [`[memory]`](#memory)
 - [`[tui]`](#tui)
 - [`[hooks]`](#hooks)
 - [`[mcp.servers.<name>]`](#mcpserversname)
@@ -38,6 +39,8 @@ The **Added** column names the release that introduced a key (`v0.7.5`, `v0.8.0`
 | Project/global context | `~/.config/skinner/CONTEXT.md` | `%APPDATA%\skinner\CONTEXT.md` |
 | Copilot token | `~/.config/skinner/copilot_token` | `%APPDATA%\skinner\copilot_token` |
 | Sessions | `~/.local/share/skinner/sessions/sessions.db` | `%LOCALAPPDATA%\skinner\sessions\sessions.db` |
+| Persistent memory | `~/.local/share/skinner/memory.db` | `%LOCALAPPDATA%\skinner\memory.db` |
+| Red-team ledger | `~/.local/share/skinner/redteam_ledger.db` | `%LOCALAPPDATA%\skinner\redteam_ledger.db` |
 | Log | `~/.local/share/skinner/logs/skinner.log` | `%LOCALAPPDATA%\skinner\logs\skinner.log` |
 
 `XDG_CONFIG_HOME` and `XDG_DATA_HOME` override the Unix bases. Data directories
@@ -305,6 +308,17 @@ not forwarded. Container isolation is defense-in-depth, not a VM boundary.
 | `keep_recent_tokens` | int | `20000` | v0.7.5 | Approximate verbatim tail automatic compaction preserves. Zero or negative uses 20000. Does not affect manual `/compact`, which always keeps two turns. |
 
 The per-model budget override is `[tools] max_context_tokens` (above).
+
+## `[memory]`
+
+| Key | Type | Default | Added | Meaning |
+| :-- | :-- | :-- | :-- | :-- |
+| `enabled` | bool | `true` | Unreleased | Enable the SQLite persistent memory store (`memory.db`) and register `memory_recall` / `memory_save`. |
+| `self_improve` | bool | `true` | Unreleased | Run deterministic post-turn reflection (outcome reinforcement, auto-archiving, and sanitized lesson/playbook extraction). |
+| `max_recall_items` | int | `6` | Unreleased | Maximum memories recalled and injected per turn. |
+| `max_prompt_bytes` | int | `3072` | Unreleased | Byte cap for the advisory persistent-memory block placed in the trailing dynamic prompt section. |
+
+See [memory.md](memory.md) for scopes, redaction rules, `/memory`, and `skinner memory`.
 
 ## `[tui]`
 

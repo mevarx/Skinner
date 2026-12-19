@@ -88,6 +88,9 @@ Use `mode: "read_only"` for analysis roles. The worker registry keeps a tool whe
 | `redteam_opplan` | `evidence` or `path` | Offline OPPLAN contract and battle tracker: validates objectives, phases, priorities, lifecycle states, dependencies, acceptance criteria, facts, parent/owner links, and completed-objective evidence; computes the ready objective frontier. Planning metadata only; never dispatches an objective. |
 | `redteam_codescan` | `path` (directory), optional `extensions`, `max_files`, `max_hits` | Bounded source-to-sink prefilter (derived from Decepticon sandbox-scanner): ranks workspace source files by sink shape and source reachability, with hot-directory weighting. Reports path, line, sink, and score only; never returns a snippet or matched value, executes code, or fetches anything. |
 | `redteam_artifacts` | `evidence` or `path`, optional `root` | Offline artifact-registry verification (derived from Decepticon): validates an engagement artifact manifest (ids, paths, kinds, statuses, severity, actor, references, SHA-256) and, for the native tool and CLI, checks each workspace file's size and digest without following symlinks. A matching digest proves consistency, not authorship or authorization. |
+| `redteam_pipeline` | `evidence` or `path`, optional `max_parallel` | Deterministic OPPLAN -> specialist -> verifier -> scribe handoff planner: maps ready objectives to persona roles, emits a paste-ready `delegate_parallel` payload, queues verifier tasks for completed findings, and flags when `scribe` reporting is ready. |
+| `redteam_ledger_query` | optional `engagement`, `status`, `severity`, `technique`, `phase`, `source_tool`, `limit`, `format` | Read-only query over Skinner's persistent SQLite finding ledger (`json`, `md`, or `sarif`). Available to `read_only` delegated workers. |
+| `redteam_ledger_record` | `action` (`ingest_report\|ingest_codescan\|record\|verify`), metadata | Records redacted findings from analyzers or inline reports and persists `verifier` outcomes + `redteam_gate` scores without altering original evidence hashes. |
 | `redteam_agents` | none | Returns the roster with personas, tasks, handoffs, and bound tools. |
 
 A `path` argument is resolved inside the workspace; paths that escape it are rejected. That includes the `codescan` source directory and the `artifacts` root. Tools never require approval because they are read-only.
@@ -120,6 +123,11 @@ One chain is proven from shape alone: ten or more failed logons (`4625`, `4771`,
 | `skinner redteam opplan` | Validate an OPPLAN document and report the ready frontier (`--template` prints a starter). |
 | `skinner redteam codescan` | Rank a source tree by source-to-sink shape (`--path`, `--extensions`, `--max-files`, `--max-hits`); no snippets or execution. |
 | `skinner redteam artifacts` | Verify an artifact manifest and workspace digests (`--manifest`, `--root`; stdin otherwise). |
+| `skinner redteam pipeline` | Emit an OPPLAN -> specialist -> verifier -> scribe handoff plan and `delegate_parallel` payload (`--path`, `--max-parallel`). |
+| `skinner redteam ledger list` | Query the persistent SQLite finding ledger (`--engagement`, `--status`, `--severity`, `--technique`, `--phase`, `--source`). |
+| `skinner redteam ledger ingest` | Ingest a `report` or `codescan` JSON document into the ledger (`--kind`, `--engagement`, `--evidence-sha256`, `--path`). |
+| `skinner redteam ledger verify <id>` | Update finding verification status and optional `redteam_gate` score (`--status`, `--notes`, `--gate`). |
+| `skinner redteam ledger export` | Export ledger findings as `md`, `sarif`, or `json`. |
 | `skinner redteam agents` | Roster JSON. |
 | `skinner redteam agent <name>` | One agent's persona, task, tools, and run command. |
 | `skinner redteam delegation` | How a delegated role resolves to a persona, its tools, and a paste-ready `delegate_parallel` payload. |
@@ -175,6 +183,20 @@ skinner sandbox run --image alpine:3.20 --approve -- sh -c 'id; uname -a'
 Every run enforces `--network none`, `--cap-drop ALL`, `no-new-privileges`, a non-root numeric user, a read-only root filesystem, bounded memory/CPU/PIDs, and a temporary workspace copy that is deleted afterwards (symlinks, VCS metadata, and paths blocked by workspace ignore/sensitive rules are omitted). The image must already exist locally (`--pull=never`), the container client gets only a small allowlisted environment, output is capped, and credential-shaped output is redacted by the transcript boundary. Approval previews show the exact offline argv. `plan` prints the exact argv without a backend or any execution. The model-facing `sandbox_exec` tool is approval-gated, is not read-only, cannot add mounts or environment variables, and is deliberately absent from the read-only MCP server.
 
 Container isolation is defense-in-depth, not a virtual-machine boundary. Review the image, keep the daemon local, and treat sandbox output as sensitive evidence.
+
+## Offline eval suite
+
+`internal/redteam/eval_test.go` provides deterministic offline evaluations covering:
+- `AuditDetect` precision and zero-secret-echo across credential theft, Kerberos, C2, and spray-to-compromise correlation.
+- `ScanSourceTree` ranking precision against real sinks vs non-sink source files.
+- `AuditGate` defect detection (unproven chains, stacked severity, embedded secrets, weak titles) vs passing 7/7 records.
+- End-to-end `OPPLAN -> BuildPipeline -> Ledger (IngestReport + VerifyFinding + ExportMarkdown + ExportSARIF)`.
+
+Run with:
+
+```sh
+go test -v -run TestEval ./internal/redteam/...
+```
 
 ## Attribution
 

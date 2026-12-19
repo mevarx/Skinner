@@ -81,6 +81,8 @@ See [Providers and Setup](docs/providers.md) for credentials, model selection, a
 - **Fail-closed container sandbox (`skinner sandbox`, `sandbox_exec`)**: run one lab command with no network, all capabilities dropped, `no-new-privileges`, non-root, a read-only root filesystem, bounded memory/CPU/PIDs, and a disposable workspace copy that omits ignored and sensitive paths. Images are inspected locally and never pulled; `plan` previews the exact invocation, `run` requires `--approve`, and the model tool is approval-gated, never read-only, and never exposed over MCP.
 - **Approval-gated & workspace-confined**: `normal` prompts before writes/shell execution; `yolo` (`--yolo`) auto-approves safe calls and refuses dangerous ones. Path traversal/symlink/hardlink checks, `.skinnerignore`, unconditional deny-list, secret redaction, and child env scrubbing stay active in every mode.
 - **Headless JSONL automation & SQLite sessions**: `--headless` with `--policy`, `--headless-turn-timeout`, `--headless-max-requests`, `--headless-budget-hints`, and `--headless-structured-blockers`, alongside anchored auto-compaction, mid-turn steering, and per-workspace SQLite session resume (`skinner session export`).
+- **Persistent memory & self-improvement (`memory.db`, `/memory`, `skinner memory`)**: workspace-scoped and global SQLite memory with automatic secret redaction, advisory prompt delimiters, weighted recall, and deterministic post-turn reflection that reinforces helpful memories and captures recovery/gate-gap lessons. See [Memory](docs/memory.md).
+- **Red-team finding ledger & OPPLAN pipeline (`redteam ledger`, `redteam pipeline`)**: persistent SQLite engagement finding ledger with `AuditGate` 7/7 verification tracking, Markdown/SARIF v2.1.0 export, and deterministic `OPPLAN -> specialist -> verifier -> scribe` handoff planning (`delegate_parallel` payloads).
 - **Terminal UI & lifecycle hooks**: Bubble Tea v2 field terminal (`skinner`, `phosphor`, `amber`; `/theme`), live `/` command completion, `@file` mentions, `--tui=false`, and 13 Claude Code-compatible hook events (`PreToolUse`, `PostToolUse`, `TurnEnd`, `PreCompact`, etc.).
 
 ---
@@ -245,12 +247,14 @@ Project context is loaded from `AGENTS.md`, `.skinner/AGENTS.md`, or `docs/AGENT
 
 ## Docs
 
+- [Arch Linux & Omarchy](docs/arch-omarchy.md) — `PKGBUILD`, Wayland `wl-copy` clipboard, `bubblewrap`/`podman` sandbox, Hyprland keybinds
 - [Providers & Setup](docs/providers.md) — all 23 built-in providers, Copilot OAuth, custom endpoints, Ollama, llama.cpp
 - [Configuration](docs/configuration.md) — complete TOML schema, CLI flags, env vars, platform paths
 - [Architecture](docs/architecture.md) — engine loop, orchestration, pubsub bus, compaction, TUI internals
 - [Hooks](docs/hooks.md) — 13 lifecycle events, stdin/stdout JSON wire, exit codes, security invariants
 - [Themes](docs/themes.md) - three terminal palettes, live preview, and theme settings
-- [Red Team](docs/redteam.md) - offline recon, surface audits, detection coverage, phishing triage, source-kit profiling, OPSEC review, OPPLAN tracking, artifact digest verification, engagement planning, and the agent roster
+- [Red Team](docs/redteam.md) - offline recon, surface audits, detection coverage, phishing triage, source-kit profiling, OPSEC review, OPPLAN tracking, artifact digest verification, finding ledger, pipeline handoffs, and the agent roster
+- [Memory & Self-Improvement](docs/memory.md) — cross-session SQLite memory, redaction, advisory prompt injection, deterministic reflection, `/memory`, and `skinner memory`
 - [Security](docs/SECURITY.md) - threat model, path confinement, secret redaction, dependency posture
 - [Harness Benchmarks](docs/harness-benchmarks.md) — offline eval suite (`make eval`) and [live benchmarks](benchmarks/live/README.md)
 
