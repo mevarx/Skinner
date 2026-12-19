@@ -1,6 +1,6 @@
 # Maintainer: mevarx <https://github.com/mevarx/Skinner>
 pkgname=skinner
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Offline-first offensive-security AI agent harness built in Go"
 arch=('x86_64' 'aarch64')

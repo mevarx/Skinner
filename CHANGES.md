@@ -1,5 +1,22 @@
 # Skinner Changelog
 
+## v0.3.0
+
+Adds cross-session persistent memory with deterministic self-improvement, a red-team finding ledger and OPPLAN handoff pipeline, Go AST source scanning, offline evaluation tests, and Arch Linux/Wayland support.
+
+### Highlights
+
+- **Persistent Memory & Self-Improvement (`memory.db`, `/memory`, `skinner memory`)**: Workspace-scoped and global SQLite memory store with automatic secret redaction, advisory prompt delimiters, weighted recall, and deterministic post-turn reflection that reinforces helpful memories and captures recovery/gate-gap lessons. Adds the `[memory]` config block and `memory_*` tools.
+- **Red-Team Finding Ledger & OPPLAN Pipeline (`redteam ledger`, `redteam pipeline`)**: Persistent SQLite engagement finding ledger with `AuditGate` 7/7 verification tracking, Markdown/SARIF v2.1.0/JSON export, and deterministic `OPPLAN -> specialist -> verifier -> scribe` handoff planning (`delegate_parallel` payloads). Exposed via CLI, native tools, and the read-only MCP server (`redteam_pipeline`).
+- **Go AST Codescan & Offline Eval Suite**: Upgrades `redteam_codescan` to use Go AST parsing for `.go` files (with regex fallback on syntax errors), avoiding false positives such as `r.URL.Query()` and `InsecureSkipVerify: false` while catching real sinks without echoing source snippets. Adds `internal/redteam/eval_test.go` covering `AuditDetect`, `ScanSourceTree`, `AuditGate`, and end-to-end `OPPLAN -> BuildPipeline -> Ledger` flows.
+- **Sandbox, Security & Tool Hardening**: Records inspected container image IDs, terminates container process groups cleanly on cancellation, blocks symlinks pointing to ignored or sensitive files in `CheckSensitiveFile`, and hardens `code_search`.
+- **Wayland Clipboard, Arch Packaging & Tooling**: Mirrors TUI clipboard copies to `wl-copy` on Linux Wayland sessions (Hyprland/Omarchy), adds `packaging/arch/PKGBUILD` and docs (`docs/arch-omarchy.md`, `docs/memory.md`), pins `staticcheck` and `govulncheck` in CI, fixes isolated benchmark dirs on Windows, and hardens `npm/scripts/fetch-binaries.ps1`.
+
+### Security Notes
+
+- Persistent memory automatically redacts secrets before storage and wraps recalled items in advisory prompt delimiters.
+- `redteam_pipeline` emits planning metadata only and never dispatches work; `redteam_codescan` reports path/line/sink/score only without leaking source lines.
+
 ## v0.2.0
 
 Adds offline Decepticon-derived verification analyzers and a fail-closed disposable container sandbox.
