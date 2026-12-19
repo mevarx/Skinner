@@ -1,12 +1,19 @@
 package tui
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/mevarx/Skinner/internal/tools"
 )
 
 // collapseLines is the collapsed height of a long transcript item: the first
@@ -273,11 +280,37 @@ func (m *Model) chatCopy() tea.Cmd {
 	if msg.Role == RoleTool {
 		body = "Tool content copied to clipboard"
 	}
-	seq := osc52Sequence(copyText(msg))
-	return tea.Batch(
+	text := copyText(msg)
+	seq := osc52Sequence(text)
+	cmds := []tea.Cmd{
 		tea.Printf("%s", seq),
 		m.showToast(toastSuccess, body),
-	)
+	}
+	if wlCmd := waylandCopyCmd(text); wlCmd != nil {
+		cmds = append(cmds, wlCmd)
+	}
+	return tea.Batch(cmds...)
+}
+
+// waylandCopyCmd mirrors copied text to wl-copy on Linux Wayland sessions
+// (e.g. Hyprland/Omarchy) where OSC 52 may be disabled or truncated.
+func waylandCopyCmd(content string) tea.Cmd {
+	if runtime.GOOS != "linux" || os.Getenv("WAYLAND_DISPLAY") == "" {
+		return nil
+	}
+	wlCopy, err := exec.LookPath("wl-copy")
+	if err != nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, wlCopy)
+		cmd.Env = tools.ScrubbedEnv(nil)
+		cmd.Stdin = strings.NewReader(content)
+		_ = cmd.Run()
+		return nil
+	}
 }
 
 // osc52Sequence builds the OSC 52 clipboard escape: base64 payload, clipboard
