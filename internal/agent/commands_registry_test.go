@@ -30,7 +30,7 @@ func TestCommandRegistryShape(t *testing.T) {
 	specs := Commands()
 	want := []string{
 		"/help", "/clear", "/compact", "/stats", "/plan", "/new", "/sessions",
-		"/resume", "/fork", "/commit", "/providers", "/provider", "/recover", "/worker", "/orchestrate", "/model",
+		"/resume", "/fork", "/memory", "/commit", "/providers", "/provider", "/recover", "/worker", "/orchestrate", "/model",
 		"/exit",
 	}
 	if len(specs) != len(want) {

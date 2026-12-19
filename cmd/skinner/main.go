@@ -22,20 +22,31 @@ import (
 	"github.com/mevarx/Skinner/internal/config"
 	"github.com/mevarx/Skinner/internal/ignore"
 	"github.com/mevarx/Skinner/internal/mcp"
+	"github.com/mevarx/Skinner/internal/memory"
 	"github.com/mevarx/Skinner/internal/provider"
 	"github.com/mevarx/Skinner/internal/redteam"
 	"github.com/mevarx/Skinner/internal/sandbox"
 	"github.com/mevarx/Skinner/internal/session"
 	"github.com/mevarx/Skinner/internal/tools"
 	"github.com/mevarx/Skinner/internal/tui"
+	versionpkg "github.com/mevarx/Skinner/internal/version"
 )
 
 var (
-	// Build-injected version information.
-	version   = "dev"
+	// Build-injected version information. Keep version empty so -ldflags
+	// "-X main.version=..." can override it (cmd/link ignores -X on vars
+	// initialized from another package's variable).
+	version   = ""
 	commit    = "unknown"
 	buildDate = "unknown"
 )
+
+func effectiveVersion() string {
+	if version == "" {
+		return versionpkg.Version
+	}
+	return version
+}
 
 var (
 	flagProvider            string
@@ -79,7 +90,7 @@ func newRootCommand() *cobra.Command {
 		RunE:  runAgent,
 	}
 
-	rootCmd.Version = fmt.Sprintf("%s (commit: %s, built: %s)", version, commit, buildDate)
+	rootCmd.Version = fmt.Sprintf("%s (commit: %s, built: %s)", effectiveVersion(), commit, buildDate)
 
 	rootCmd.Flags().StringVar(&flagProvider, "provider", "", "LLM provider to use")
 	rootCmd.Flags().StringVar(&flagModel, "model", "", "Model to use")
@@ -146,6 +157,7 @@ func newRootCommand() *cobra.Command {
 	rootCmd.AddCommand(newAuthCommand())
 	rootCmd.AddCommand(newSecurityCommand())
 	rootCmd.AddCommand(newRedTeamCommand())
+	rootCmd.AddCommand(newMemoryCommand())
 	rootCmd.AddCommand(newSandboxCommand())
 
 	logsCmd := &cobra.Command{
@@ -475,6 +487,26 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	if err := redteam.RegisterTools(toolRegistry, workspaceRoot); err != nil {
 		return fmt.Errorf("failed to register red-team tools: %w", err)
 	}
+	var memoryStore *memory.Store
+	if cfg.Memory.Enabled {
+		if ms, merr := memory.NewStore(config.MemoryDBPath()); merr != nil {
+			slog.Warn("failed to open persistent memory store", "path", config.MemoryDBPath(), "error", merr)
+		} else {
+			memoryStore = ms
+			defer memoryStore.Close()
+			if err := memory.RegisterTools(toolRegistry, memoryStore, workspaceRoot, sess.ID); err != nil {
+				return fmt.Errorf("failed to register memory tools: %w", err)
+			}
+		}
+	}
+	if rtLedger, lerr := redteam.NewLedger(config.RedTeamLedgerDBPath()); lerr != nil {
+		slog.Warn("failed to open red-team finding ledger", "path", config.RedTeamLedgerDBPath(), "error", lerr)
+	} else {
+		defer rtLedger.Close()
+		if err := redteam.RegisterLedgerTools(toolRegistry, rtLedger, workspaceRoot); err != nil {
+			return fmt.Errorf("failed to register red-team ledger tools: %w", err)
+		}
+	}
 	shellTimeout := time.Duration(cfg.Tools.Shell.TimeoutSeconds) * time.Second
 	toolRegistry.Register(&tools.ShellExecTool{
 		Timeout:        shellTimeout,
@@ -598,6 +630,10 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	loop.ContextManager.KeepRecentTokens = cfg.Context.KeepRecentTokens
 	loop.Plan = planStore
 	loop.Scratchpad = scratchpadStore
+	loop.Memory = memoryStore
+	loop.SelfImprove = cfg.Memory.SelfImprove
+	loop.MaxRecallItems = cfg.Memory.MaxRecallItems
+	loop.MaxPromptBytes = cfg.Memory.MaxPromptBytes
 	loop.VerifyCommand = verifyCommand
 	loop.VerifyOnCompletion = cfg.Tools.VerifyOnCompletion
 	loop.GoEditDiagnostics = cfg.Tools.GoEditDiagnostics
@@ -650,7 +686,12 @@ func runAgent(cmd *cobra.Command, args []string) error {
 				sidebar.SessionTitle = rec.Title
 			}
 		}
-		return tui.Run(ctx, providerRegistry, sess, toolRegistry, approval, version, workspaceRoot, guardCfg, cfg.Tools.MaxContextTokens, cfg.Context.AutoCompact, cfg.Context.KeepRecentTokens, planStore, scratchpadStore, verifyCommand, cfg.Tools.VerifyOnCompletion, verifyTimeout, cfg.Tools.VerifyRetryOnFailure, motion, theme, sidebar, hookRunner, workers, orchestration, promptProfile, loop.Persona, loop.WorkerPersonas)
+		return tui.Run(ctx, providerRegistry, sess, toolRegistry, approval, effectiveVersion(), workspaceRoot, guardCfg, cfg.Tools.MaxContextTokens, cfg.Context.AutoCompact, cfg.Context.KeepRecentTokens, planStore, scratchpadStore, verifyCommand, cfg.Tools.VerifyOnCompletion, verifyTimeout, cfg.Tools.VerifyRetryOnFailure, motion, theme, sidebar, hookRunner, workers, orchestration, promptProfile, loop.Persona, loop.WorkerPersonas, agent.MemorySettings{
+			Store:          memoryStore,
+			SelfImprove:    cfg.Memory.SelfImprove,
+			MaxRecallItems: cfg.Memory.MaxRecallItems,
+			MaxPromptBytes: cfg.Memory.MaxPromptBytes,
+		})
 	}
 
 	return loop.Run(ctx)

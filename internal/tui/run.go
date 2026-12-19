@@ -66,6 +66,7 @@ func Run(
 	promptProfile agent.PromptProfile,
 	persona string,
 	workerPersonas map[string]string,
+	mem agent.MemorySettings,
 ) error {
 	// Resolve the theme before any model exists: the style bag is global, so
 	// doing it here means the very first frame is already painted correctly.
@@ -88,6 +89,10 @@ func Run(
 	engine.ContextManager.KeepRecentTokens = keepRecentTokens
 	engine.Plan = plan
 	engine.Scratchpad = scratchpad
+	engine.Memory = mem.Store
+	engine.SelfImprove = mem.SelfImprove
+	engine.MaxRecallItems = mem.MaxRecallItems
+	engine.MaxPromptBytes = mem.MaxPromptBytes
 	engine.VerifyCommand = verifyCommand
 	engine.VerifyOnCompletion = verifyOnCompletion
 	engine.VerifyTimeout = verifyTimeout

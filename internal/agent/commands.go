@@ -12,7 +12,9 @@ import (
 	"strings"
 
 	"github.com/mevarx/Skinner/internal/hooks"
+	"github.com/mevarx/Skinner/internal/memory"
 	"github.com/mevarx/Skinner/internal/provider"
+	"github.com/mevarx/Skinner/internal/safetext"
 	"github.com/mevarx/Skinner/internal/session"
 	"github.com/mevarx/Skinner/internal/tools"
 )
@@ -31,6 +33,7 @@ type CommandContext struct {
 	// Plan, when set, is restated in the compaction summary prompt.
 	Plan         *tools.PlanStore
 	PlanMode     func(string) CommandResult
+	Memory       *memory.Store
 	ReviewWorker func(context.Context, []string)
 	RecoverRun   func([]string) CommandResult
 
@@ -147,6 +150,12 @@ func init() {
 			Description: "Create a saved branch at an assistant reply",
 			Usage:       "/fork [message_id | points [before_id]]",
 			Handle:      handleFork,
+		},
+		{
+			Name:        "/memory",
+			Description: "Inspect, search, add, forget, prune, or summarize persistent memories",
+			Usage:       "/memory [list|search <q>|add <text>|forget <id>|prune|stats]",
+			Handle:      handleMemory,
 		},
 		{
 			Name:        "/commit",
@@ -710,5 +719,153 @@ func executeCommit(cmdCtx CommandContext, messageArg string) CommandResult {
 	return CommandResult{
 		Handled: true,
 		Output:  fmt.Sprintf("Commit successful!\n%s", stdout.String()),
+	}
+}
+
+func handleMemory(cmdCtx CommandContext, args string) CommandResult {
+	if cmdCtx.Memory == nil {
+		return CommandResult{Handled: true, Error: errors.New("persistent memory is disabled or unavailable")}
+	}
+	trimmed := strings.TrimSpace(args)
+	if trimmed == "" {
+		trimmed = "list"
+	}
+	parts := strings.Fields(trimmed)
+	sub := strings.ToLower(parts[0])
+	rest := strings.TrimSpace(strings.TrimPrefix(trimmed, parts[0]))
+
+	switch sub {
+	case "list":
+		records, err := cmdCtx.Memory.List(cmdCtx.WorkspaceRoot, "all", false, 20)
+		if err != nil {
+			return CommandResult{Handled: true, Error: err}
+		}
+		if len(records) == 0 {
+			return CommandResult{Handled: true, Output: "No active memories stored for this workspace."}
+		}
+		var sb strings.Builder
+		sb.WriteString(fmt.Sprintf("Active memories (%d):\n", len(records)))
+		for _, r := range records {
+			sb.WriteString(fmt.Sprintf("  %s [%s|%s|conf=%.2f] %s\n",
+				safetext.Sanitize(r.ID),
+				safetext.Sanitize(r.Scope),
+				safetext.Sanitize(r.Kind),
+				r.Confidence,
+				safetext.Sanitize(r.Title),
+			))
+		}
+		return CommandResult{Handled: true, Output: strings.TrimRight(sb.String(), "\n")}
+
+	case "search":
+		if rest == "" {
+			return CommandResult{Handled: true, Error: errors.New("usage: /memory search <query>")}
+		}
+		records, err := cmdCtx.Memory.Recall(memory.RecallOptions{
+			Workspace: cmdCtx.WorkspaceRoot,
+			Query:     rest,
+			Limit:     10,
+		})
+		if err != nil {
+			return CommandResult{Handled: true, Error: err}
+		}
+		if len(records) == 0 {
+			return CommandResult{Handled: true, Output: "No matching memories found."}
+		}
+		var sb strings.Builder
+		sb.WriteString(fmt.Sprintf("Matches (%d):\n", len(records)))
+		for _, r := range records {
+			sb.WriteString(fmt.Sprintf("  %s [%s|conf=%.2f] %s: %s\n",
+				safetext.Sanitize(r.ID),
+				safetext.Sanitize(r.Kind),
+				r.Confidence,
+				safetext.Sanitize(r.Title),
+				safetext.Sanitize(r.Content),
+			))
+		}
+		return CommandResult{Handled: true, Output: strings.TrimRight(sb.String(), "\n")}
+
+	case "add":
+		if rest == "" {
+			return CommandResult{Handled: true, Error: errors.New("usage: /memory add [global|workspace] [fact|preference|lesson|playbook|finding] <title> :: <content>")}
+		}
+		scope := memory.ScopeWorkspace
+		kind := memory.KindFact
+		body := rest
+		for range 2 {
+			toks := strings.Fields(body)
+			if len(toks) < 2 {
+				break
+			}
+			low := strings.ToLower(toks[0])
+			switch low {
+			case memory.ScopeGlobal, memory.ScopeWorkspace:
+				scope = low
+				body = strings.TrimSpace(strings.TrimPrefix(body, toks[0]))
+			case memory.KindFact, memory.KindPreference, memory.KindLesson, memory.KindPlaybook, memory.KindFinding:
+				kind = low
+				body = strings.TrimSpace(strings.TrimPrefix(body, toks[0]))
+			default:
+				goto parsed
+			}
+		}
+	parsed:
+		title, content := body, body
+		if idx := strings.Index(body, "::"); idx >= 0 {
+			title = strings.TrimSpace(body[:idx])
+			content = strings.TrimSpace(body[idx+2:])
+		} else {
+			title = truncateRunes(body, 64)
+		}
+		sessID := ""
+		if cmdCtx.Session != nil {
+			sessID = cmdCtx.Session.ID()
+		}
+		rec, err := cmdCtx.Memory.Save(memory.SaveInput{
+			Scope:         scope,
+			Workspace:     cmdCtx.WorkspaceRoot,
+			Kind:          kind,
+			Title:         title,
+			Content:       content,
+			SourceSession: sessID,
+		})
+		if err != nil {
+			return CommandResult{Handled: true, Error: err}
+		}
+		return CommandResult{
+			Handled: true,
+			Output:  fmt.Sprintf("Saved memory %s [%s|%s]: %s", safetext.Sanitize(rec.ID), safetext.Sanitize(rec.Scope), safetext.Sanitize(rec.Kind), safetext.Sanitize(rec.Title)),
+		}
+
+	case "forget":
+		if rest == "" {
+			return CommandResult{Handled: true, Error: errors.New("usage: /memory forget <id>")}
+		}
+		if err := cmdCtx.Memory.Archive(rest); err != nil {
+			return CommandResult{Handled: true, Error: err}
+		}
+		return CommandResult{Handled: true, Output: fmt.Sprintf("Archived memory %s.", safetext.Sanitize(rest))}
+
+	case "prune":
+		n, err := cmdCtx.Memory.Prune(90, 0.35)
+		if err != nil {
+			return CommandResult{Handled: true, Error: err}
+		}
+		return CommandResult{Handled: true, Output: fmt.Sprintf("Pruned %d stale or low-confidence memory entry/entries.", n)}
+
+	case "stats":
+		st, err := cmdCtx.Memory.Stats(cmdCtx.WorkspaceRoot)
+		if err != nil {
+			return CommandResult{Handled: true, Error: err}
+		}
+		return CommandResult{
+			Handled: true,
+			Output: fmt.Sprintf(
+				"Memories: %d active (%d workspace, %d global), %d archived, %d total | uses=%d helpful=%d harmful=%d",
+				st.Active, st.WorkspaceActive, st.GlobalActive, st.Archived, st.Total, st.TotalUses, st.TotalHelpful, st.TotalHarmful,
+			),
+		}
+
+	default:
+		return CommandResult{Handled: true, Error: fmt.Errorf("unknown /memory subcommand %q (expected list, search, add, forget, prune, or stats)", sub)}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/mevarx/Skinner/internal/memory"
 	"github.com/mevarx/Skinner/internal/provider"
 	"github.com/mevarx/Skinner/internal/tools"
 )
@@ -60,6 +61,11 @@ type turnMetrics struct {
 	editReminderSent  bool
 	satisfiedGoCalls  map[GoCallRequirement]bool
 	planChanged       bool
+	recalledMemoryIDs []string
+	toolOutcomes      []memory.ToolOutcome
+	loopGuardStopped  bool
+	loopGuardReason   string
+	verifyFailedOnce  bool
 	started           time.Time
 	cm                *ContextManager
 

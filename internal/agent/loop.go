@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mevarx/Skinner/internal/hooks"
+	"github.com/mevarx/Skinner/internal/memory"
 	"github.com/mevarx/Skinner/internal/provider"
 	"github.com/mevarx/Skinner/internal/pubsub"
 	"github.com/mevarx/Skinner/internal/safetext"
@@ -207,6 +208,12 @@ type AgentLoop struct {
 	// scratchpad tool. Its content is mirrored into the session and rendered
 	// into the system prompt after each successful write.
 	Scratchpad *tools.ScratchpadStore
+	// Memory, when set, provides cross-session persistent memory recall and
+	// optional deterministic post-turn reflection.
+	Memory         *memory.Store
+	SelfImprove    bool
+	MaxRecallItems int
+	MaxPromptBytes int
 	// VerifyCommand, when non-empty, runs after any provider round that
 	// executed a mutating tool. The user configured it explicitly, so it runs
 	// without the approval gate, like shell_exec.
@@ -300,6 +307,7 @@ type AgentLoop struct {
 	workerMutationRecorder tools.MutationRecorder
 	terminalResponse       string
 	terminalResponseSet    bool
+	activeMemoryBlock      string
 	planMode               planMode
 	verification           []VerificationEvidence
 }
@@ -525,6 +533,7 @@ func (a *AgentLoop) EnsureSystemPrompt() {
 			opts.Plan = a.Plan.Render()
 		}
 		opts.Scratchpad = a.Session.Scratchpad()
+		opts.Memory = a.activeMemoryBlock
 	}
 	prompt := BuildSystemPromptWithOptions(opts)
 	if a.Orchestration.Enabled && !a.FocusedEdits {
@@ -615,6 +624,7 @@ func (a *AgentLoop) executeTurn(ctx context.Context, input string) (err error) {
 		m.log()
 		a.emit(LoopEvent{Kind: EventTurnEnd, Err: err, Metrics: m.snapshot(), Progress: progress})
 		if modelTurn {
+			a.reflectOnTurn(m, input, err)
 			a.fireTurnEndHook(ctx, err)
 		}
 	}()
@@ -668,6 +678,10 @@ func (a *AgentLoop) executeTurn(ctx context.Context, input string) (err error) {
 
 	a.Session.AddMessage(provider.Message{Role: "user", Content: input})
 	modelTurn = true
+	if a.Memory != nil && !a.FocusedEdits && !a.isChildAgent {
+		a.activeMemoryBlock, m.recalledMemoryIDs = a.recallMemoryBlock(input)
+		a.EnsureSystemPrompt()
+	}
 	a.fireTurnStartHook(ctx)
 	if err := a.prepareEditContext(ctx, m, input); err != nil {
 		if errors.Is(err, errTurnHalted) {
@@ -709,6 +723,7 @@ func (a *AgentLoop) handleSlashCommand(ctx context.Context, input string) Comman
 		Hooks:          a.Hooks,
 		Plan:           a.Plan,
 		PlanMode:       a.planCommand,
+		Memory:         a.Memory,
 	}
 	previousSession := a.Session.ID()
 	res := HandleCommand(ctx, cmdCtx, input)
@@ -1050,6 +1065,8 @@ func (a *AgentLoop) streamResponseGuarded(ctx context.Context, guard *LoopGuard,
 		// Bound the turn before executing: a failing tool retried identically
 		// must still hit the cap, so the check precedes execution.
 		if err := guard.CheckCall(toolCalls); err != nil {
+			m.loopGuardStopped = true
+			m.loopGuardReason = err.Error()
 			// Calls are already in the session, so each needs a result: both
 			// OpenAI-shaped and Anthropic APIs reject calls without results.
 			a.writeSyntheticToolResults(toolCalls, fmt.Sprintf("Error: tool call not executed: %v", err))
@@ -1111,6 +1128,9 @@ func (a *AgentLoop) handleToolCallsWithVerify(ctx context.Context, toolCalls []p
 		}
 		if len(m.goEdits) > 0 {
 			m.verification = a.runGoEditDiagnostics(ctx, m.goEdits)
+			if m.verification == VerifyFailed {
+				m.verifyFailedOnce = true
+			}
 			if m.verification == VerifyPassed || m.verification == VerifyFailed {
 				m.goEditErrors = m.verification == VerifyFailed
 			}
@@ -1119,6 +1139,9 @@ func (a *AgentLoop) handleToolCallsWithVerify(ctx context.Context, toolCalls []p
 	}
 	if !a.verifiesOnCompletion() {
 		m.verification = a.runAutoVerify(ctx)
+		if m.verification == VerifyFailed {
+			m.verifyFailedOnce = true
+		}
 	}
 	return nil
 }
@@ -1538,6 +1561,7 @@ func (a *AgentLoop) finishToolCalls(ctx context.Context, entries []*preparedTool
 		}
 
 		if e.err != nil {
+			a.recordToolSignal(m, tc, e.result, e.err)
 			msg := fmt.Sprintf("Error executing %s: %v", tc.Name, e.err)
 			if extra := hookExtraText(e.hookContext, post); extra != "" {
 				msg += "\n" + extra
@@ -1559,6 +1583,7 @@ func (a *AgentLoop) finishToolCalls(ctx context.Context, entries []*preparedTool
 			result = appendHookExtra(result, extra)
 		}
 		result, _ = tools.RedactToolResult(result, nil)
+		a.recordToolSignal(m, tc, result, nil)
 		if _, ok := e.tool.(*tools.ReportBlockerTool); ok && e.executed && result.Error == "" && result.Data != nil {
 			var report tools.BlockerReport
 			if json.Unmarshal(result.Data, &report) == nil {
@@ -1590,6 +1615,10 @@ func (a *AgentLoop) finishToolCalls(ctx context.Context, entries []*preparedTool
 		}
 		if _, ok := e.tool.(*tools.ScratchpadTool); ok && result.Error == "" && a.Scratchpad != nil {
 			a.Session.SetScratchpad(a.Scratchpad.Render())
+			a.EnsureSystemPrompt()
+		}
+		if _, ok := e.tool.(*memory.SaveTool); ok && result.Error == "" && a.Memory != nil {
+			a.activeMemoryBlock, _ = a.recallMemoryBlock("")
 			a.EnsureSystemPrompt()
 		}
 
