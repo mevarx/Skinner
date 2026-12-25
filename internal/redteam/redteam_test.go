@@ -261,6 +261,9 @@ func TestAgentsRoster(t *testing.T) {
 		if !strings.Contains(a.System, "Work offline") {
 			t.Fatalf("agent %q persona is missing the offline rule", a.Name)
 		}
+		if len(a.Inputs) == 0 || len(a.Outputs) == 0 || len(a.Acceptance) == 0 {
+			t.Fatalf("agent %q is missing its handoff contract: %+v", a.Name, a)
+		}
 	}
 	if got := strings.Join(Chain(), ","); got != "recon,surface,detection,phishing,kit,arsenal,creds,opsec,exploit,verifier,scribe" {
 		t.Fatalf("unexpected chain: %s", got)
@@ -274,6 +277,19 @@ func TestAgentsRoster(t *testing.T) {
 	}
 	if len(PersonaMap()) != 11 {
 		t.Fatalf("expected 11 personas, got %d", len(PersonaMap()))
+	}
+	roleTools := RoleToolMap()
+	if len(roleTools) != len(Agents()) {
+		t.Fatalf("role tool map has %d roles, roster has %d", len(roleTools), len(Agents()))
+	}
+	for _, a := range Agents() {
+		if strings.Join(roleTools[a.Name], ",") != strings.Join(a.Tools, ",") {
+			t.Fatalf("role tool map for %q = %v, want %v", a.Name, roleTools[a.Name], a.Tools)
+		}
+	}
+	roleTools["recon"][0] = "mutated"
+	if RoleToolMap()["recon"][0] == "mutated" {
+		t.Fatal("RoleToolMap must return fresh slices")
 	}
 	if task := ComposeTask(agentRoster[0], ""); !strings.Contains(task, "Deliver your output now") {
 		t.Fatalf("unexpected composed task: %s", task)
@@ -305,6 +321,46 @@ func TestRosterBindingsResolve(t *testing.T) {
 	}
 	if len(PersonaMap()) != len(Agents()) {
 		t.Fatalf("delegation map has %d personas, roster has %d", len(PersonaMap()), len(Agents()))
+	}
+}
+
+func TestAgentOutputSchemas(t *testing.T) {
+	for _, agent := range Agents() {
+		schema := ResultSchemaFor(agent.Name)
+		if agent.Name == "scribe" {
+			if len(schema) != 0 {
+				t.Fatalf("scribe returns Markdown and must not carry a JSON schema: %s", schema)
+			}
+			continue
+		}
+		if len(schema) == 0 || !json.Valid(schema) {
+			t.Fatalf("agent %q has an invalid result schema: %s", agent.Name, schema)
+		}
+		var doc struct {
+			Type       string         `json:"type"`
+			Properties map[string]any `json:"properties"`
+			Required   []string       `json:"required"`
+		}
+		if err := json.Unmarshal(schema, &doc); err != nil {
+			t.Fatalf("agent %q schema does not unmarshal: %v", agent.Name, err)
+		}
+		if doc.Type != "object" || len(doc.Properties) == 0 || len(doc.Required) == 0 {
+			t.Fatalf("agent %q schema is incomplete: %+v", agent.Name, doc)
+		}
+		for _, key := range doc.Required {
+			if _, ok := doc.Properties[key]; !ok {
+				t.Fatalf("agent %q schema requires unknown property %q", agent.Name, key)
+			}
+		}
+	}
+	if ResultSchemaFor("Recon") == nil {
+		t.Fatal("ResultSchemaFor must be case-insensitive")
+	}
+	if ResultSchemaFor("scribe") != nil || ResultSchemaFor("unknown") != nil {
+		t.Fatal("scribe and unknown roles must not have a result schema")
+	}
+	if got := strings.Join(ResultSchemaNames(), ","); got != "recon,surface,detection,phishing,kit,arsenal,creds,opsec,exploit,verifier" {
+		t.Fatalf("unexpected schema roles: %s", got)
 	}
 }
 
