@@ -80,7 +80,7 @@ var (
 	reChainLink      = regexp.MustCompile(`(?i)\b(step\s*\d|link|transition|precondition|prereq|then)\b`)
 	reSeverityStack  = regexp.MustCompile(`(?i)\b(stack(ed|ing)?\s+(cvss|severity|scores?)|add(ed|ing)?\s+(cvss|severity|scores?))\b`)
 	reSecretInReport = regexp.MustCompile(`(?i)\b(password|api[_ -]?key|secret|token|session|cookie|authorization)\s*[:=]\s*(\S{6,})`)
-	reCVSSVector     = regexp.MustCompile(`(?i)\bCVSS:3\.[01]/[A-Z:/0-9.]+`)
+	reCVSSVector     = regexp.MustCompile(`(?i)\bCVSS:(?:3\.[01]|4\.0)/[A-Za-z0-9:._/-]+`)
 	reSeverityClaim  = regexp.MustCompile(`(?i)\b(?:severity\s*[:=]|critical|high severity|medium severity|low severity|informational)`)
 	reTitleLine      = regexp.MustCompile(`(?im)^\s*#?\s*(?:title|summary)\s*[:\-–—]\s*(.+)$`)
 	reTitleImpact    = regexp.MustCompile(`(?i)\b(via|->|→|impact|takeover|bypass|read|write|execute|rce|disclosure|escalat|exfiltrat|leak|access|compromise|denial)\b`)
@@ -159,7 +159,8 @@ func AuditGate(in io.Reader) Report {
 			Remediation: "Remove the secret value from the record. Keep the secret class, location, and rotation/containment action; reports must not become a second leak.",
 		})
 	}
-	if reSeverityClaim.MatchString(raw) && !reCVSSVector.MatchString(raw) {
+	vectors := findCVSSVectors(raw)
+	if reSeverityClaim.MatchString(raw) && len(vectors) == 0 {
 		report.Findings = append(report.Findings, Finding{
 			Rule:        "gate-cvss-vector-missing",
 			Line:        firstPatternLine(raw, []*regexp.Regexp{reSeverityClaim}),
@@ -168,6 +169,21 @@ func AuditGate(in io.Reader) Report {
 			Technique:   "T1190",
 			Indicator:   "severity claimed without a full CVSS vector",
 			Remediation: "Include the full CVSS 3.1/4.0 vector and justify each metric from demonstrated evidence, not default assumptions.",
+		})
+	}
+	for _, vector := range vectors {
+		reason := validateCVSSVector(vector.text)
+		if reason == "" {
+			continue
+		}
+		report.Findings = append(report.Findings, Finding{
+			Rule:        "gate-cvss-vector-invalid",
+			Line:        vector.line,
+			Severity:    "low",
+			Phase:       "impact",
+			Technique:   "T1190",
+			Indicator:   "CVSS vector is incomplete or invalid: " + reason,
+			Remediation: "Supply every required base metric for the claimed CVSS version (3.1: AV/AC/PR/UI/S/C/I/A; 4.0: AV/AC/AT/PR/UI/VC/VI/VA/SC/SI/SA) with values from the specification.",
 		})
 	}
 	if m := reTitleLine.FindStringSubmatch(raw); m != nil {
@@ -234,4 +250,132 @@ func firstSecretLine(raw string) int {
 		}
 	}
 	return 0
+}
+
+type cvssVectorMatch struct {
+	text string
+	line int
+}
+
+var (
+	cvss3Base = map[string]string{
+		"AV": "NALP", "AC": "LH", "PR": "NLH", "UI": "NR",
+		"S": "UC", "C": "HLN", "I": "HLN", "A": "HLN",
+	}
+	cvss4Base = map[string]string{
+		"AV": "NALP", "AC": "LH", "AT": "NP", "PR": "NLH", "UI": "NPA",
+		"VC": "HLN", "VI": "HLN", "VA": "HLN",
+		"SC": "HLN", "SI": "HLN", "SA": "HLN",
+	}
+	cvss3Order    = []string{"AV", "AC", "PR", "UI", "S", "C", "I", "A"}
+	cvss4Order    = []string{"AV", "AC", "AT", "PR", "UI", "VC", "VI", "VA", "SC", "SI", "SA"}
+	cvss3Optional = map[string]bool{
+		"E": true, "RL": true, "RC": true, "CR": true, "IR": true, "AR": true,
+		"MAV": true, "MAC": true, "MPR": true, "MUI": true, "MS": true,
+		"MC": true, "MI": true, "MA": true,
+	}
+	cvss4Optional = map[string]bool{
+		"E": true, "CR": true, "IR": true, "AR": true,
+		"MAV": true, "MAC": true, "MAT": true, "MPR": true, "MUI": true,
+		"MVC": true, "MVI": true, "MVA": true, "MSC": true, "MSI": true, "MSA": true,
+		"S": true, "P": true, "U": true, "V": true,
+	}
+)
+
+// findCVSSVectors returns each distinct CVSS vector in the record with the
+// line it starts on. Trailing prose punctuation is trimmed so a sentence ending
+// after the vector is still parsed as the vector itself.
+func findCVSSVectors(raw string) []cvssVectorMatch {
+	locs := reCVSSVector.FindAllStringIndex(raw, -1)
+	if len(locs) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(locs))
+	out := make([]cvssVectorMatch, 0, len(locs))
+	for _, loc := range locs {
+		text := strings.TrimRight(raw[loc[0]:loc[1]], ".,;")
+		if text == "" || seen[text] {
+			continue
+		}
+		seen[text] = true
+		out = append(out, cvssVectorMatch{
+			text: text,
+			line: strings.Count(raw[:loc[0]], "\n") + 1,
+		})
+	}
+	return out
+}
+
+// validateCVSSVector checks that a CVSS 3.0/3.1/4.0 vector has every required
+// base metric and that each base metric uses an allowed value. Optional
+// metrics are accepted when they are syntactically valid and known for the
+// version. It returns an empty string when the vector is complete.
+func validateCVSSVector(vector string) string {
+	parts := strings.Split(strings.TrimRight(strings.TrimSpace(vector), ".,;"), "/")
+	version := strings.ToUpper(parts[0])
+	var order []string
+	var base map[string]string
+	var optional map[string]bool
+	switch version {
+	case "CVSS:3.0", "CVSS:3.1":
+		order, base, optional = cvss3Order, cvss3Base, cvss3Optional
+	case "CVSS:4.0":
+		order, base, optional = cvss4Order, cvss4Base, cvss4Optional
+	default:
+		return "unsupported CVSS version prefix"
+	}
+	seen := make(map[string]bool, len(parts)-1)
+	for _, token := range parts[1:] {
+		if token == "" {
+			return "empty metric token"
+		}
+		key, value, ok := strings.Cut(token, ":")
+		if !ok || key == "" || value == "" {
+			return "malformed metric token"
+		}
+		key = strings.ToUpper(key)
+		value = strings.ToUpper(value)
+		if len(value) != 1 || !isASCIIAlphaNum(value[0]) || !validCVSSKey(key) {
+			return "malformed metric token"
+		}
+		if seen[key] {
+			return "duplicate metric " + key
+		}
+		seen[key] = true
+		if allowed, isBase := base[key]; isBase {
+			if !strings.ContainsRune(allowed, rune(value[0])) {
+				return "invalid value for metric " + key
+			}
+			continue
+		}
+		if !optional[key] {
+			return "unknown metric " + key
+		}
+	}
+	missing := make([]string, 0, len(order))
+	for _, key := range order {
+		if !seen[key] {
+			missing = append(missing, key)
+		}
+	}
+	if len(missing) > 0 {
+		return "missing base metrics: " + strings.Join(missing, ", ")
+	}
+	return ""
+}
+
+func validCVSSKey(key string) bool {
+	if len(key) < 1 || len(key) > 3 {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		if key[i] < 'A' || key[i] > 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIIAlphaNum(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
