@@ -1,5 +1,16 @@
 # Skinner Changelog
 
+## v0.3.2
+
+Expands the offline red-team analyzers, adds role-scoped delegation with machine-checkable result schemas and handoff planning, and fixes edge cases in `pipeline`, `handoff`, and Go AST `codescan`.
+
+### Highlights
+
+- **Role Contracts, Result Schemas & Scoped Delegation**: Enriches every red-team roster role with inputs, outputs, acceptance criteria, and JSON result schemas. Delegated roster roles now receive only their bound red-team analyzer tools (while generic read-only tools stay available, and `redteam_handoff` stays on the root orchestrator only), and orchestrated red-team sessions receive a role-aware delegation protocol block.
+- **Handoff Planner & Pipeline Feedback (`redteam_handoff`, `redteam_pipeline`)**: Adds the read-only `redteam_handoff` tool (native and MCP) to package role-bound delegation payloads and validates `mode` before populating payloads. Enriches `redteam_pipeline` with `result_schema`, candidate ledger verification tasks, and bounded replan tasks for blocked objectives. Routes `redteam_plan` techniques to roster roles with phase defaults and technique-specific overrides.
+- **Expanded Analyzer Coverage**: Validates CVSS 4.0 vectors alongside 3.0/3.1 in `redteam_gate`, scopes `codescan` source attribution to functions/blocks (including separate Go `*ast.FuncLit` closure scopes), verifies explicit zero artifact sizes and rejects negative sizes in `redteam_artifacts`, refuses symlinks and reports caps in `redteam_kit` and `redteam_pipeline`, and broadens `recon`, `surface`, `creds`, and `plan` coverage.
+- **README Banner**: Refreshes `assets/skinner-terminal.png` for the full-width `v0.3.1` TUI layout.
+
 ## v0.3.1
 
 Brings the Perrin v0.9.5 TUI workflow and rendering improvements to Skinner while keeping Skinner's own themes, straw-hat skull companion, and field-terminal branding.

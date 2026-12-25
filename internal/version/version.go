@@ -5,4 +5,4 @@ package version
 // real value at link time via
 // -X github.com/mevarx/Skinner/internal/version.Version={{.Version}};
 // development builds keep the default.
-var Version = "0.3.1"
+var Version = "0.3.2"

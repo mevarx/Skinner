@@ -1,6 +1,6 @@
 {
     "name":  "skinner-cli",
-    "version":  "0.3.1",
+    "version":  "0.3.2",
     "description":  "Skinner, a Go-native terminal AI agent harness",
     "license":  "Apache-2.0",
     "homepage":  "https://github.com/mevarx/Skinner",
