@@ -403,6 +403,9 @@ func TestDelegateParallelAppliesRedTeamPersonasAndAnalyzers(t *testing.T) {
 	if containsString(creds.tools, "redteam_kit") || containsString(creds.tools, "redteam_codescan") {
 		t.Errorf("creds worker was not scoped to its bound analyzers: %v", creds.tools)
 	}
+	if containsString(kit.tools, "redteam_handoff") || containsString(creds.tools, "redteam_handoff") {
+		t.Errorf("delegated workers must not receive the handoff builder: kit=%v creds=%v", kit.tools, creds.tools)
+	}
 	if !strings.Contains(orchSystem, "Red-Team Delegation Protocol") || !strings.Contains(orchSystem, "recon -> surface") {
 		t.Errorf("orchestrator prompt is missing the red-team delegation protocol: %s", orchSystem)
 	}
@@ -430,6 +433,53 @@ func TestRunSubagentIsolatedNilToolRegistryFailsCleanly(t *testing.T) {
 	}})
 	if len(results) != 1 || results[0].Status == SubagentDone || results[0].Failure == "" {
 		t.Fatalf("expected clean failure when ToolRegistry is nil, got %+v", results)
+	}
+}
+
+func TestBuildReadOnlyWorkerRegistryScopesRosterRoles(t *testing.T) {
+	toolReg := tools.NewRegistry()
+	if err := redteam.RegisterTools(toolReg, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []*trackedTool{
+		{name: "custom_read", readOnly: true},
+		{name: "custom_write", readOnly: false},
+	} {
+		if err := toolReg.Register(tool); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loop := NewAgentLoop(nil, NewSession("role-scope"), toolReg, nil)
+	loop.WorkerRoleTools = redteam.RoleToolMap()
+
+	kit := loop.buildReadOnlyWorkerRegistry("kit")
+	for _, keep := range []string{"redteam_kit", "redteam_codescan", "redteam_plan", "custom_read"} {
+		if kit.Get(keep) == nil {
+			t.Errorf("kit worker lost %q", keep)
+		}
+	}
+	for _, drop := range []string{"redteam_recon", "redteam_creds", "redteam_surface", "redteam_pipeline", "redteam_handoff", "redteam_agents", "custom_write"} {
+		if kit.Get(drop) != nil {
+			t.Errorf("kit worker must not see %q", drop)
+		}
+	}
+
+	scribe := loop.buildReadOnlyWorkerRegistry("SCRIBE")
+	if scribe.Get("redteam_pipeline") == nil {
+		t.Errorf("scribe worker should keep redteam_pipeline")
+	}
+	if scribe.Get("redteam_kit") != nil || scribe.Get("redteam_handoff") != nil {
+		t.Errorf("scribe worker should not see kit or handoff tools: %v", scribe.List())
+	}
+
+	unscoped := loop.buildReadOnlyWorkerRegistry("reviewer")
+	for _, keep := range []string{"redteam_kit", "redteam_creds", "redteam_pipeline", "custom_read"} {
+		if unscoped.Get(keep) == nil {
+			t.Errorf("non-roster worker lost %q", keep)
+		}
+	}
+	if unscoped.Get("redteam_handoff") != nil || unscoped.Get("custom_write") != nil {
+		t.Errorf("non-roster worker must not see handoff or mutating tools: %v", unscoped.List())
 	}
 }
 

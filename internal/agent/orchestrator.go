@@ -439,7 +439,7 @@ func (a *AgentLoop) buildReadOnlyWorkerRegistry(role string) *tools.Registry {
 	}
 	for _, name := range a.ToolRegistry.List() {
 		tool := a.ToolRegistry.Get(name)
-		if tool == nil || name == "plan" || name == "scratchpad" || name == "inspect_worker_patch" {
+		if tool == nil || name == "plan" || name == "scratchpad" || name == "inspect_worker_patch" || name == "redteam_handoff" {
 			continue
 		}
 		if !a.toolIsReadOnly(tool, name) {
