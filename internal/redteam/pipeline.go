@@ -72,6 +72,13 @@ func BuildPipeline(in io.Reader, opts PipelineOptions) PipelinePlan {
 		Findings:          []Finding{},
 	}
 
+	if opts.VerifiedFindings < 0 {
+		opts.VerifiedFindings = 0
+	}
+	if opts.CandidateFindings < 0 {
+		opts.CandidateFindings = 0
+	}
+
 	maxParallel := opts.MaxParallel
 	if maxParallel <= 0 {
 		maxParallel = defaultPipelineMaxParallel
@@ -493,6 +500,10 @@ func readPipelineWorkspaceFile(workspaceRoot, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", fmt.Errorf("could not resolve workspace root: %w", err)
+	}
 	absPath, err := filepath.Abs(filepath.Join(absRoot, path))
 	if err != nil {
 		return "", err
@@ -501,7 +512,25 @@ func readPipelineWorkspaceFile(workspaceRoot, path string) (string, error) {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", errors.New("evidence path escapes the workspace")
 	}
-	file, err := os.Open(absPath)
+	info, err := os.Lstat(absPath)
+	if err != nil {
+		return "", fmt.Errorf("could not read evidence path: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("evidence path must not be a symlink")
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("evidence path must be a regular file")
+	}
+	realPath, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return "", fmt.Errorf("could not resolve evidence path: %w", err)
+	}
+	realRel, err := filepath.Rel(realRoot, realPath)
+	if err != nil || realRel == ".." || strings.HasPrefix(realRel, ".."+string(filepath.Separator)) || filepath.IsAbs(realRel) {
+		return "", errors.New("evidence path escapes the workspace")
+	}
+	file, err := os.Open(realPath)
 	if err != nil {
 		return "", fmt.Errorf("could not read evidence path: %w", err)
 	}

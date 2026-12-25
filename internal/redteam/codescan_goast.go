@@ -112,8 +112,15 @@ func scanGoAST(rel string, src []byte, hot, noisy bool) ([]CodeHit, bool) {
 		}
 		rawSources = append(rawSources, scopedSource{key: source, line: line, scope: scope})
 	}
-	inspect := func(root ast.Node, scope int) {
+	var inspect func(root ast.Node, scope int)
+	nextScope := 0
+	inspect = func(root ast.Node, scope int) {
 		ast.Inspect(root, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.FuncLit); ok && lit != root {
+				nextScope++
+				inspect(lit, nextScope)
+				return false
+			}
 			switch node := n.(type) {
 			case *ast.CallExpr:
 				if sink := classifyGoCall(node.Fun, imports, dotImports, resolvePkg); sink != "" {
@@ -154,14 +161,13 @@ func scanGoAST(rel string, src []byte, hot, noisy bool) ([]CodeHit, bool) {
 		})
 	}
 
-	// Each declared function is its own source-attribution scope. Package-level
-	// declarations share scope 0; a source in one function never taints a sink
-	// in another.
-	scope := 0
+	// Each declared function and function literal is its own source-attribution
+	// scope. Package-level declarations share scope 0; a source in one function
+	// or closure never taints a sink in another.
 	for _, decl := range file.Decls {
 		if fn, ok := decl.(*ast.FuncDecl); ok {
-			scope++
-			inspect(fn, scope)
+			nextScope++
+			inspect(fn, nextScope)
 			continue
 		}
 		inspect(decl, 0)

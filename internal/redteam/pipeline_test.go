@@ -242,4 +242,20 @@ func TestPipelineToolReadOnlyAndWorkspaceBoundary(t *testing.T) {
 	if _, err := tool.Execute(context.Background(), json.RawMessage(`{"path":"../escape.json"}`)); err == nil {
 		t.Fatal("expected PipelineTool to reject path escaping workspace")
 	}
+
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(outside, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(ws, "link.json")
+	if err := os.Symlink(outside, linkPath); err == nil {
+		if _, err := tool.Execute(context.Background(), json.RawMessage(`{"path":"link.json"}`)); err == nil {
+			t.Fatal("expected PipelineTool to reject symlink input")
+		}
+	}
+
+	clamped := BuildPipeline(strings.NewReader(content), PipelineOptions{VerifiedFindings: -2, CandidateFindings: -1})
+	if clamped.Verdict != "actionable" {
+		t.Fatalf("unexpected plan for negative finding counts: %+v", clamped)
+	}
 }

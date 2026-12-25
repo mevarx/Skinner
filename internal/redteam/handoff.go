@@ -176,14 +176,23 @@ func delegateEntry(role, task string, schema json.RawMessage) map[string]any {
 }
 
 // buildHandoffPlan applies the tool-level mode guard to BuildHandoff. The
-// native tool and the MCP handler share it so both reject non-read-only modes.
+// native tool and the MCP handler share it so both reject non-read-only modes
+// before populating any delegation payload.
 func buildHandoffPlan(requests []HandoffRequest, mode string) HandoffPlan {
-	plan := BuildHandoff(requests)
 	if mode = strings.TrimSpace(mode); mode != "" && !strings.EqualFold(mode, "read_only") {
-		plan.Gaps = append(plan.Gaps, fmt.Sprintf("red-team handoffs are read-only; mode %q is not supported", mode))
-		plan.Verdict = "incomplete"
+		return HandoffPlan{
+			Check:    "handoff",
+			Verdict:  "incomplete",
+			Tasks:    []HandoffTask{},
+			Findings: []Finding{},
+			Gaps:     []string{fmt.Sprintf("red-team handoffs are read-only; mode %q is not supported", mode)},
+			Notes: []string{
+				"handoff plans are planning metadata only; no worker was dispatched and no target was contacted",
+				"every red-team handoff is read_only and resolves to the role's persona and bound analyzers",
+			},
+		}
 	}
-	return plan
+	return BuildHandoff(requests)
 }
 
 // HandoffTool builds role-bound delegation payloads for ad-hoc tasks without an

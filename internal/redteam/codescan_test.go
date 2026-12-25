@@ -308,6 +308,52 @@ def combined():
 	}
 }
 
+func TestScanSourceTreeGoFuncLitScopes(t *testing.T) {
+	root := t.TempDir()
+	goSource := `package main
+
+import (
+	"net/http"
+	"os/exec"
+)
+
+func main() {
+	http.HandleFunc("/a", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.URL.Query().Get("x")
+	})
+	http.HandleFunc("/b", func(w http.ResponseWriter, r *http.Request) {
+		_ = exec.Command("echo", "ok")
+	})
+	http.HandleFunc("/c", func(w http.ResponseWriter, r *http.Request) {
+		cmd := r.URL.Query().Get("cmd")
+		_ = exec.Command(cmd)
+	})
+}
+`
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte(goSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep := ScanSourceTree(root, CodeScanOptions{Extensions: ".go"})
+	var isolated, combined *CodeHit
+	for i := range rep.Hits {
+		switch rep.Hits[i].Line {
+		case 13:
+			isolated = &rep.Hits[i]
+		case 17:
+			combined = &rep.Hits[i]
+		}
+	}
+	if isolated == nil || isolated.Sink != "os_exec" {
+		t.Fatalf("expected os_exec sink on line 13, got %+v", rep.Hits)
+	}
+	if len(isolated.Sources) != 0 || isolated.SourceLine != 0 {
+		t.Fatalf("sibling FuncLit sink must not inherit another closure's source: %+v", isolated)
+	}
+	if combined == nil || !containsString(combined.Sources, "http_param") || combined.SourceLine != 16 {
+		t.Fatalf("FuncLit sink must keep its own http_param source from line 16: %+v", combined)
+	}
+}
+
 func TestScanSourceTreeBraceBlockScopes(t *testing.T) {
 	root := t.TempDir()
 	jsSource := `function readInput(req) {

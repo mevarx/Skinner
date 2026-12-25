@@ -128,6 +128,9 @@ func TestHandoffToolAndMCPAreReadOnlyAndRejectWriteMode(t *testing.T) {
 	if err := json.Unmarshal(badMode.Data, &badPlan); err != nil || badPlan.Verdict != "incomplete" {
 		t.Fatalf("unexpected bad-mode plan: %+v err=%v", badPlan, err)
 	}
+	if len(badPlan.Tasks) != 0 || badPlan.DelegateParallelPayload != nil || badPlan.DelegateSubagentPayload != nil {
+		t.Fatalf("bad-mode plan must not expose populated delegation payloads: %+v", badPlan)
+	}
 	if _, err := tool.Execute(context.Background(), json.RawMessage(`{"tasks":[]}`)); err != nil {
 		t.Fatalf("empty task list must return an incomplete plan result, got err=%v", err)
 	}
