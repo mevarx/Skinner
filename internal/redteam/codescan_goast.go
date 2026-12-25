@@ -61,8 +61,11 @@ type goRawHit struct {
 // scanGoAST parses Go source with go/parser and inspects AST nodes for real
 // call-expression sinks, TLS verification bypasses, and hardcoded secret
 // assignments while ignoring comments and string-literal-only false positives.
-// It returns ok=false when parsing fails so the caller can fall back to the
-// regex scanner. No source snippet, matched value, or secret is ever recorded.
+// Source markers are attributed to the enclosing declared function, so a sink
+// in one function is not marked source-reachable because another function
+// reads a request parameter. It returns ok=false when parsing fails so the
+// caller can fall back to the regex scanner. No source snippet, matched value,
+// or secret is ever recorded.
 func scanGoAST(rel string, src []byte, hot, noisy bool) ([]CodeHit, bool) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, rel, src, 0)
@@ -71,18 +74,6 @@ func scanGoAST(rel string, src []byte, hot, noisy bool) ([]CodeHit, bool) {
 	}
 
 	imports, dotImports := collectGoImports(file)
-	sourceSet := make(map[string]bool)
-	var rawHits []goRawHit
-	sinkCounts := make(map[string]int)
-	addHit := func(sink string, pos token.Pos) {
-		line := fset.Position(pos).Line
-		if line <= 0 {
-			return
-		}
-		rawHits = append(rawHits, goRawHit{sink: sink, line: line})
-		sinkCounts[sink]++
-	}
-
 	resolvePkg := func(name string) string {
 		if pkgPath, ok := imports[name]; ok {
 			return pkgPath
@@ -93,51 +84,87 @@ func scanGoAST(rel string, src []byte, hot, noisy bool) ([]CodeHit, bool) {
 		return ""
 	}
 
-	ast.Inspect(file, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.CallExpr:
-			if sink := classifyGoCall(node.Fun, imports, dotImports, resolvePkg); sink != "" {
-				addHit(sink, node.Pos())
-			}
-			if source := classifyGoCallSource(node.Fun, resolvePkg); source != "" {
-				sourceSet[source] = true
-			}
-		case *ast.SelectorExpr:
-			if source := classifyGoSelectorSource(node, resolvePkg); source != "" {
-				sourceSet[source] = true
-			}
-		case *ast.KeyValueExpr:
-			if key, ok := node.Key.(*ast.Ident); ok {
-				if key.Name == "InsecureSkipVerify" && isBoolTrueIdent(node.Value) {
-					addHit("auth", node.Pos())
-				} else if isHardcodedSecretAssign(key.Name, node.Value) {
-					addHit("secret_hardcode", node.Pos())
-				}
-			}
-		case *ast.AssignStmt:
-			for i := 0; i < len(node.Lhs) && i < len(node.Rhs); i++ {
-				lhsName := goAssignedName(node.Lhs[i])
-				if lhsName == "InsecureSkipVerify" && isBoolTrueIdent(node.Rhs[i]) {
-					addHit("auth", node.Lhs[i].Pos())
-				} else if isHardcodedSecretAssign(lhsName, node.Rhs[i]) {
-					addHit("secret_hardcode", node.Lhs[i].Pos())
-				}
-			}
-		case *ast.ValueSpec:
-			for i := 0; i < len(node.Names) && i < len(node.Values); i++ {
-				if isHardcodedSecretAssign(node.Names[i].Name, node.Values[i]) {
-					addHit("secret_hardcode", node.Names[i].Pos())
-				}
-			}
+	type scopedHit struct {
+		sink  string
+		line  int
+		scope int
+	}
+	type scopedSource struct {
+		key   string
+		line  int
+		scope int
+	}
+	var rawHits []scopedHit
+	var rawSources []scopedSource
+	sinkCounts := make(map[string]int)
+	addHit := func(sink string, pos token.Pos, scope int) {
+		line := fset.Position(pos).Line
+		if line <= 0 {
+			return
 		}
-		return true
-	})
+		rawHits = append(rawHits, scopedHit{sink: sink, line: line, scope: scope})
+		sinkCounts[sink]++
+	}
+	addSource := func(source string, pos token.Pos, scope int) {
+		line := fset.Position(pos).Line
+		if line <= 0 {
+			return
+		}
+		rawSources = append(rawSources, scopedSource{key: source, line: line, scope: scope})
+	}
+	inspect := func(root ast.Node, scope int) {
+		ast.Inspect(root, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.CallExpr:
+				if sink := classifyGoCall(node.Fun, imports, dotImports, resolvePkg); sink != "" {
+					addHit(sink, node.Pos(), scope)
+				}
+				if source := classifyGoCallSource(node.Fun, resolvePkg); source != "" {
+					addSource(source, node.Pos(), scope)
+				}
+			case *ast.SelectorExpr:
+				if source := classifyGoSelectorSource(node, resolvePkg); source != "" {
+					addSource(source, node.Pos(), scope)
+				}
+			case *ast.KeyValueExpr:
+				if key, ok := node.Key.(*ast.Ident); ok {
+					if key.Name == "InsecureSkipVerify" && isBoolTrueIdent(node.Value) {
+						addHit("auth", node.Pos(), scope)
+					} else if isHardcodedSecretAssign(key.Name, node.Value) {
+						addHit("secret_hardcode", node.Pos(), scope)
+					}
+				}
+			case *ast.AssignStmt:
+				for i := 0; i < len(node.Lhs) && i < len(node.Rhs); i++ {
+					lhsName := goAssignedName(node.Lhs[i])
+					if lhsName == "InsecureSkipVerify" && isBoolTrueIdent(node.Rhs[i]) {
+						addHit("auth", node.Lhs[i].Pos(), scope)
+					} else if isHardcodedSecretAssign(lhsName, node.Rhs[i]) {
+						addHit("secret_hardcode", node.Lhs[i].Pos(), scope)
+					}
+				}
+			case *ast.ValueSpec:
+				for i := 0; i < len(node.Names) && i < len(node.Values); i++ {
+					if isHardcodedSecretAssign(node.Names[i].Name, node.Values[i]) {
+						addHit("secret_hardcode", node.Names[i].Pos(), scope)
+					}
+				}
+			}
+			return true
+		})
+	}
 
-	var sources []string
-	for _, key := range goSourceOrder {
-		if sourceSet[key] {
-			sources = append(sources, key)
+	// Each declared function is its own source-attribution scope. Package-level
+	// declarations share scope 0; a source in one function never taints a sink
+	// in another.
+	scope := 0
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok {
+			scope++
+			inspect(fn, scope)
+			continue
 		}
+		inspect(decl, 0)
 	}
 
 	seen := make(map[string]bool, len(rawHits))
@@ -149,12 +176,37 @@ func scanGoAST(rel string, src []byte, hot, noisy bool) ([]CodeHit, bool) {
 		}
 		seen[dedupKey] = true
 		pattern := codeSinkByKey(raw.sink)
+		found := make(map[string]bool)
+		nearestLine := 0
+		nearestDist := -1
+		for _, source := range rawSources {
+			if source.scope != raw.scope {
+				continue
+			}
+			found[source.key] = true
+			dist := absInt(source.line - raw.line)
+			if nearestDist < 0 || dist < nearestDist || (dist == nearestDist && source.line < nearestLine) {
+				nearestDist = dist
+				nearestLine = source.line
+			}
+		}
+		var sources []string
+		for _, key := range goSourceOrder {
+			if found[key] {
+				sources = append(sources, key)
+			}
+		}
+		var sourceBoost float64
+		if len(sources) > 0 {
+			sourceBoost = 0.30
+		}
 		hits = append(hits, CodeHit{
-			Path:    rel,
-			Line:    raw.line,
-			Sink:    raw.sink,
-			Sources: sources,
-			Score:   codeScore(pattern.weight, sinkCounts[raw.sink], len(sources) > 0, hot, noisy),
+			Path:       rel,
+			Line:       raw.line,
+			Sink:       raw.sink,
+			Sources:    sources,
+			SourceLine: nearestLine,
+			Score:      codeScore(pattern.weight, sinkCounts[raw.sink], sourceBoost, hot, noisy),
 		})
 	}
 	return hits, true

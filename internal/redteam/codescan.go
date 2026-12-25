@@ -26,11 +26,12 @@ type CodeScanReport struct {
 
 // CodeHit is one ranked source file location. Path is workspace-relative.
 type CodeHit struct {
-	Path    string   `json:"path"`
-	Line    int      `json:"line"`
-	Sink    string   `json:"sink"`
-	Sources []string `json:"sources,omitempty"`
-	Score   float64  `json:"score"`
+	Path       string   `json:"path"`
+	Line       int      `json:"line"`
+	Sink       string   `json:"sink"`
+	Sources    []string `json:"sources,omitempty"`
+	SourceLine int      `json:"source_line,omitempty"`
+	Score      float64  `json:"score"`
 }
 
 // CodeScanOptions bounds a scan. Zero values select the defaults.
@@ -46,6 +47,9 @@ const (
 	defaultCodeScanHits  = 200
 	maxCodeScanHits      = 1000
 	maxCodeFileBytes     = 512 << 10
+
+	codeSourceWindowLines = 40
+	codeSourceNearLines   = 10
 )
 
 var codeDefaultExtensions = map[string]bool{
@@ -67,6 +71,15 @@ var codeHotDirs = map[string]bool{
 	"routes": true, "views": true, "handlers": true, "controllers": true,
 	"api": true, "endpoints": true, "resolvers": true, "server": true,
 	"backend": true, "auth": true, "login": true, "admin": true,
+}
+
+// codeBraceExtensions use brace-delimited blocks, so a source and sink are
+// attributed to the same block path only when one scope encloses the other.
+var codeBraceExtensions = map[string]bool{
+	".go": true, ".js": true, ".jsx": true, ".ts": true, ".tsx": true,
+	".rs": true, ".java": true, ".kt": true, ".php": true, ".c": true,
+	".cc": true, ".cpp": true, ".h": true, ".hpp": true, ".cs": true,
+	".sol": true, ".swift": true, ".m": true, ".mm": true,
 }
 
 type codeSourcePattern struct {
@@ -342,30 +355,324 @@ func scanCodeFile(root, path string) []CodeHit {
 			return hits
 		}
 	}
-	text := strings.ReplaceAll(strings.ReplaceAll(string(bytes), "\r\n", "\n"), "\r", "\n")
-	var sources []string
-	for _, pattern := range codeSourcePatterns {
-		if pattern.re.MatchString(text) {
-			sources = append(sources, pattern.key)
+	return scanCodeRegex(rel, path, bytes, hot, noisy)
+}
+
+type codeScopeKind int
+
+const (
+	codeScopeProximity codeScopeKind = iota
+	codeScopeBrace
+	codeScopePython
+)
+
+type codeScopeEvent struct {
+	col   int
+	scope string
+}
+
+// codeScopes resolves a block/function scope key at a byte column on a
+// 1-based line. A key is a dot path (for example "1.3") or "root" when a
+// language has no block tracking.
+type codeScopes struct {
+	initial []string
+	events  [][]codeScopeEvent
+}
+
+func (s codeScopes) at(line, col int) string {
+	if line < 1 || line > len(s.initial) {
+		return "root"
+	}
+	key := s.initial[line-1]
+	if key == "" {
+		key = "root"
+	}
+	for _, ev := range s.events[line-1] {
+		if ev.col > col {
+			break
+		}
+		key = ev.scope
+	}
+	return key
+}
+
+func codeScopeKindFor(ext string) codeScopeKind {
+	ext = strings.ToLower(ext)
+	if ext == ".py" {
+		return codeScopePython
+	}
+	if codeBraceExtensions[ext] {
+		return codeScopeBrace
+	}
+	return codeScopeProximity
+}
+
+func scanCodeRegex(rel, path string, raw []byte, hot, noisy bool) []CodeHit {
+	kind := codeScopeKindFor(filepath.Ext(path))
+	text := strings.ReplaceAll(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\r", "\n")
+	lines := strings.Split(text, "\n")
+	var scopes codeScopes
+	switch kind {
+	case codeScopePython:
+		scopes = buildPythonScopes(lines)
+	case codeScopeBrace:
+		scopes = buildBraceScopes(lines)
+	default:
+		scopes = codeScopes{initial: make([]string, len(lines))}
+	}
+
+	var sources []codeSourceOccurrence
+	for i, line := range lines {
+		lineNo := i + 1
+		for _, pattern := range codeSourcePatterns {
+			for _, loc := range pattern.re.FindAllStringIndex(line, -1) {
+				scope := "root"
+				if kind != codeScopeProximity {
+					scope = scopes.at(lineNo, loc[0])
+				}
+				sources = append(sources, codeSourceOccurrence{
+					key: pattern.key, line: lineNo, scope: scope,
+				})
+			}
 		}
 	}
-	var hits []CodeHit
-	seen := make(map[string]bool)
-	for _, pattern := range codeSinkPatterns {
-		for _, loc := range pattern.re.FindAllStringIndex(text, -1) {
-			line := strings.Count(text[:loc[0]], "\n") + 1
-			key := pattern.key + ":" + itoa(line)
-			if seen[key] {
-				continue
+
+	sinkCounts := make(map[string]int)
+	hitSeen := make(map[string]bool)
+	type codeSinkOccurrence struct {
+		key       string
+		line, col int
+	}
+	var sinkHits []codeSinkOccurrence
+	for i, line := range lines {
+		lineNo := i + 1
+		for _, pattern := range codeSinkPatterns {
+			for _, loc := range pattern.re.FindAllStringIndex(line, -1) {
+				sinkCounts[pattern.key]++
+				dedup := pattern.key + ":" + itoa(lineNo)
+				if hitSeen[dedup] {
+					continue
+				}
+				hitSeen[dedup] = true
+				sinkHits = append(sinkHits, codeSinkOccurrence{
+					key: pattern.key, line: lineNo, col: loc[0],
+				})
 			}
-			seen[key] = true
-			hits = append(hits, CodeHit{
-				Path: rel, Line: line, Sink: pattern.key, Sources: sources,
-				Score: codeScore(pattern.weight, len(pattern.re.FindAllStringIndex(text, -1)), len(sources) > 0, hot, noisy),
-			})
 		}
+	}
+
+	var hits []CodeHit
+	for _, hit := range sinkHits {
+		pattern := codeSinkByKey(hit.key)
+		localSources, sourceLine, sourceBoost := matchCodeSources(kind, scopes, sources, hit.line, hit.col)
+		hits = append(hits, CodeHit{
+			Path: rel, Line: hit.line, Sink: hit.key,
+			Sources: localSources, SourceLine: sourceLine,
+			Score: codeScore(pattern.weight, sinkCounts[hit.key], sourceBoost, hot, noisy),
+		})
 	}
 	return hits
+}
+
+type codeSourceOccurrence struct {
+	key   string
+	line  int
+	scope string
+}
+
+func matchCodeSources(kind codeScopeKind, scopes codeScopes, sources []codeSourceOccurrence, sinkLine, sinkCol int) ([]string, int, float64) {
+	if len(sources) == 0 {
+		return nil, 0, 0
+	}
+	sinkScope := "root"
+	if kind != codeScopeProximity {
+		sinkScope = scopes.at(sinkLine, sinkCol)
+	}
+	found := make(map[string]bool)
+	nearestLine := 0
+	nearestDist := -1
+	for _, src := range sources {
+		dist := absInt(src.line - sinkLine)
+		local := false
+		if kind == codeScopeProximity {
+			local = dist <= codeSourceWindowLines
+		} else {
+			local = codeScopesOverlap(sinkScope, src.scope)
+		}
+		if !local {
+			continue
+		}
+		found[src.key] = true
+		if nearestDist < 0 || dist < nearestDist || (dist == nearestDist && src.line < nearestLine) {
+			nearestDist = dist
+			nearestLine = src.line
+		}
+	}
+	if len(found) == 0 {
+		return nil, 0, 0
+	}
+	ordered := make([]string, 0, len(found))
+	for _, pattern := range codeSourcePatterns {
+		if found[pattern.key] {
+			ordered = append(ordered, pattern.key)
+		}
+	}
+	boost := 0.30
+	if kind == codeScopeProximity && nearestDist > codeSourceNearLines {
+		boost = 0.20
+	}
+	return ordered, nearestLine, boost
+}
+
+func buildBraceScopes(lines []string) codeScopes {
+	scopes := codeScopes{
+		initial: make([]string, len(lines)),
+		events:  make([][]codeScopeEvent, len(lines)),
+	}
+	var stack []int
+	nextID := 1
+	key := func() string {
+		if len(stack) == 0 {
+			return "root"
+		}
+		parts := make([]string, len(stack))
+		for i, id := range stack {
+			parts[i] = strconv.Itoa(id)
+		}
+		return strings.Join(parts, ".")
+	}
+	inBlockComment := false
+	for i, line := range lines {
+		scopes.initial[i] = key()
+		var events []codeScopeEvent
+		var quote byte
+		escaped := false
+		for j := 0; j < len(line); j++ {
+			c := line[j]
+			if inBlockComment {
+				if c == '*' && j+1 < len(line) && line[j+1] == '/' {
+					inBlockComment = false
+					j++
+				}
+				continue
+			}
+			if quote != 0 {
+				if escaped {
+					escaped = false
+					continue
+				}
+				if c == '\\' {
+					escaped = true
+					continue
+				}
+				if c == quote {
+					quote = 0
+				}
+				continue
+			}
+			if c == '/' && j+1 < len(line) {
+				if line[j+1] == '/' {
+					break
+				}
+				if line[j+1] == '*' {
+					inBlockComment = true
+					j++
+					continue
+				}
+			}
+			if c == '"' || c == '\'' || c == '`' {
+				quote = c
+				continue
+			}
+			switch c {
+			case '{':
+				stack = append(stack, nextID)
+				nextID++
+				events = append(events, codeScopeEvent{col: j + 1, scope: key()})
+			case '}':
+				if len(stack) > 0 {
+					stack = stack[:len(stack)-1]
+				}
+				events = append(events, codeScopeEvent{col: j + 1, scope: key()})
+			}
+		}
+		scopes.events[i] = events
+	}
+	return scopes
+}
+
+func buildPythonScopes(lines []string) codeScopes {
+	scopes := codeScopes{
+		initial: make([]string, len(lines)),
+		events:  make([][]codeScopeEvent, len(lines)),
+	}
+	type pyBlock struct {
+		indent  int
+		scopeID int
+	}
+	stack := []pyBlock{{indent: -1, scopeID: 0}}
+	nextID := 1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			scopes.initial[i] = strconv.Itoa(stack[len(stack)-1].scopeID)
+			continue
+		}
+		indent := codeIndentWidth(line)
+		for len(stack) > 1 && indent <= stack[len(stack)-1].indent {
+			stack = stack[:len(stack)-1]
+		}
+		scopes.initial[i] = strconv.Itoa(stack[len(stack)-1].scopeID)
+		if strings.HasSuffix(trimmed, ":") {
+			scopeID := stack[len(stack)-1].scopeID
+			if isPythonDefOrClass(trimmed) {
+				scopeID = nextID
+				nextID++
+			}
+			stack = append(stack, pyBlock{indent: indent, scopeID: scopeID})
+		}
+	}
+	return scopes
+}
+
+func codeIndentWidth(line string) int {
+	width := 0
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case ' ':
+			width++
+		case '\t':
+			width += 4
+		default:
+			return width
+		}
+	}
+	return width
+}
+
+func isPythonDefOrClass(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "def ") || strings.HasPrefix(trimmed, "async def ") || strings.HasPrefix(trimmed, "class ")
+}
+
+// codeScopesOverlap reports whether two block-path scope keys share the same
+// enclosing block, meaning one path is the other or extends it. Sibling
+// functions and sibling methods share only the root and do not overlap.
+func codeScopesOverlap(a, b string) bool {
+	return codeScopeContains(a, b) || codeScopeContains(b, a)
+}
+
+func codeScopeContains(ancestor, descendant string) bool {
+	if ancestor == descendant {
+		return true
+	}
+	return ancestor != "" && strings.HasPrefix(descendant, ancestor+".")
+}
+
+func absInt(value int) int {
+	if value < 0 {
+		return -value
+	}
+	return value
 }
 
 func codePathHas(path string, hints map[string]bool) bool {
@@ -377,11 +684,8 @@ func codePathHas(path string, hints map[string]bool) bool {
 	return false
 }
 
-func codeScore(weight float64, sinkCount int, hasSource, hot, noisy bool) float64 {
-	value := weight
-	if hasSource {
-		value += 0.30
-	}
+func codeScore(weight float64, sinkCount int, sourceBoost float64, hot, noisy bool) float64 {
+	value := weight + sourceBoost
 	if sinkCount > 1 {
 		value += minFloat(0.15*float64(sinkCount-1), 0.40)
 	}

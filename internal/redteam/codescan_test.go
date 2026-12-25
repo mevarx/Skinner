@@ -214,3 +214,170 @@ func Handle(w http.ResponseWriter, r *http.Request, db *sql.DB) {
 		}
 	})
 }
+
+func TestScanSourceTreeScopesSourcesToFunctions(t *testing.T) {
+	root := t.TempDir()
+	goSource := `package sample
+
+import (
+	"net/http"
+	"os"
+)
+
+// Read pulls a request parameter but has no sink.
+func Read(r *http.Request) string {
+	return r.URL.Query().Get("q")
+}
+
+// Isolated has a sink but no source of its own.
+func Isolated() {
+	_ = os.Remove("/tmp/x")
+}
+
+func Handle(r *http.Request) {
+	cmd := r.URL.Query().Get("cmd")
+	_ = os.Remove(cmd)
+}
+`
+	if err := os.WriteFile(filepath.Join(root, "handler.go"), []byte(goSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep := ScanSourceTree(root, CodeScanOptions{Extensions: ".go"})
+	var isolated, handle *CodeHit
+	for i := range rep.Hits {
+		switch rep.Hits[i].Line {
+		case 15:
+			isolated = &rep.Hits[i]
+		case 20:
+			handle = &rep.Hits[i]
+		}
+	}
+	if isolated == nil || isolated.Sink != "path" {
+		t.Fatalf("expected isolated path sink on line 15, got %+v", rep.Hits)
+	}
+	if len(isolated.Sources) != 0 || isolated.SourceLine != 0 {
+		t.Fatalf("sink in Isolated must not inherit Read's source: %+v", isolated)
+	}
+	if handle == nil || handle.Sink != "path" {
+		t.Fatalf("expected Handle path sink on line 20, got %+v", rep.Hits)
+	}
+	if !containsString(handle.Sources, "http_param") || handle.SourceLine != 19 {
+		t.Fatalf("Handle sink must carry its local http_param source from line 19: %+v", handle)
+	}
+	if handle.Score <= isolated.Score {
+		t.Fatalf("source-reachable hit should outrank isolated hit: handle=%v isolated=%v", handle.Score, isolated.Score)
+	}
+}
+
+func TestScanSourceTreePythonFunctionScopes(t *testing.T) {
+	root := t.TempDir()
+	pySource := `from flask import request
+import os
+
+def read_only():
+    return request.args.get("name")
+
+def run_command():
+    os.system("echo hi")
+
+def combined():
+    value = request.args.get("cmd")
+    os.system(value)
+`
+	if err := os.WriteFile(filepath.Join(root, "views.py"), []byte(pySource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep := ScanSourceTree(root, CodeScanOptions{Extensions: ".py"})
+	var isolated, combined *CodeHit
+	for i := range rep.Hits {
+		switch rep.Hits[i].Line {
+		case 8:
+			isolated = &rep.Hits[i]
+		case 12:
+			combined = &rep.Hits[i]
+		}
+	}
+	if isolated == nil || isolated.Sink != "os_exec" {
+		t.Fatalf("expected os_exec sink on line 8, got %+v", rep.Hits)
+	}
+	if len(isolated.Sources) != 0 || isolated.SourceLine != 0 {
+		t.Fatalf("sink in run_command must not inherit read_only's source: %+v", isolated)
+	}
+	if combined == nil || !containsString(combined.Sources, "http_param") || combined.SourceLine != 11 {
+		t.Fatalf("combined sink must carry its local http_param source from line 11: %+v", combined)
+	}
+}
+
+func TestScanSourceTreeBraceBlockScopes(t *testing.T) {
+	root := t.TempDir()
+	jsSource := `function readInput(req) {
+  return req.query.name;
+}
+function runCommand() {
+  eval(payload);
+}
+function combined(req) {
+  const value = req.query.cmd;
+  eval(value);
+}
+`
+	if err := os.WriteFile(filepath.Join(root, "routes.js"), []byte(jsSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep := ScanSourceTree(root, CodeScanOptions{Extensions: ".js"})
+	var isolated, combined *CodeHit
+	for i := range rep.Hits {
+		switch rep.Hits[i].Line {
+		case 5:
+			isolated = &rep.Hits[i]
+		case 9:
+			combined = &rep.Hits[i]
+		}
+	}
+	if isolated == nil || isolated.Sink != "code_exec" {
+		t.Fatalf("expected code_exec sink on line 5, got %+v", rep.Hits)
+	}
+	if len(isolated.Sources) != 0 || isolated.SourceLine != 0 {
+		t.Fatalf("eval in runCommand must not inherit readInput's source: %+v", isolated)
+	}
+	if combined == nil || !containsString(combined.Sources, "http_param") || combined.SourceLine != 8 {
+		t.Fatalf("combined eval must carry its local http_param source from line 8: %+v", combined)
+	}
+	if combined.Score <= isolated.Score {
+		t.Fatalf("scoped source hit should outrank isolated hit: combined=%v isolated=%v", combined.Score, isolated.Score)
+	}
+}
+
+func TestScanSourceTreeProximityFallback(t *testing.T) {
+	root := t.TempDir()
+	lines := []string{"open(path) { |f| f.read }", "eval(user_input)"}
+	for i := 0; i < 45; i++ {
+		lines = append(lines, "# filler")
+	}
+	lines = append(lines, "eval(far_input)")
+	if err := os.WriteFile(filepath.Join(root, "worker.rb"), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep := ScanSourceTree(root, CodeScanOptions{Extensions: ".rb"})
+	var near, far *CodeHit
+	for i := range rep.Hits {
+		switch rep.Hits[i].Line {
+		case 2:
+			near = &rep.Hits[i]
+		case 48:
+			far = &rep.Hits[i]
+		}
+	}
+	if near == nil || far == nil {
+		t.Fatalf("expected near and far eval hits, got %+v", rep.Hits)
+	}
+	if !containsString(near.Sources, "file_read") || near.SourceLine != 1 {
+		t.Fatalf("near sink must carry the file_read source from line 1: %+v", near)
+	}
+	if len(far.Sources) != 0 || far.SourceLine != 0 {
+		t.Fatalf("source outside the proximity window must not taint far sink: %+v", far)
+	}
+	if near.Score <= far.Score {
+		t.Fatalf("near sink should outrank far sink: near=%v far=%v", near.Score, far.Score)
+	}
+}
