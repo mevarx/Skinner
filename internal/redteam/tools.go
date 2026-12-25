@@ -284,7 +284,7 @@ type AgentsTool struct{}
 func (t *AgentsTool) Spec() tools.ToolSpec {
 	return tools.ToolSpec{
 		Name:        "redteam_agents",
-		Description: "Return the offline red-team agent roster: roles, system personas, kickoff tasks, handoffs, and bound analyzer tools.",
+		Description: "Return the offline red-team agent roster: roles, system personas, kickoff tasks, handoffs, handoff contracts (inputs, outputs, acceptance), and bound analyzer tools.",
 		Parameters:  json.RawMessage(`{"type":"object","properties":{}}`),
 	}
 }
@@ -331,6 +331,9 @@ func RegisterTools(registry *tools.Registry, workspaceRoot string) error {
 		}
 	}
 	if err := registry.Register(&PipelineTool{WorkspaceRoot: workspaceRoot}); err != nil {
+		return err
+	}
+	if err := registry.Register(&HandoffTool{}); err != nil {
 		return err
 	}
 	return registry.Register(&AgentsTool{})

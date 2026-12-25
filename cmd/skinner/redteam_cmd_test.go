@@ -115,7 +115,7 @@ func TestRedTeamCLI(t *testing.T) {
 	}
 
 	out, err = runRedTeamFixture(t, []string{"mcp"}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")
-	if err != nil || !strings.Contains(out, "redteam_surface") || !strings.Contains(out, "redteam_artifacts") || !strings.Contains(out, "redteam_agents") {
+	if err != nil || !strings.Contains(out, "redteam_surface") || !strings.Contains(out, "redteam_artifacts") || !strings.Contains(out, "redteam_agents") || !strings.Contains(out, "redteam_handoff") {
 		t.Fatalf("mcp failed: %v, %s", err, out)
 	}
 }
@@ -160,7 +160,7 @@ func TestRedTeamToolNamesInRootRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	loop := agent.NewAgentLoop(nil, agent.NewSession("test-model"), registry, nil)
-	for _, name := range []string{"redteam_recon", "redteam_surface", "redteam_sigma", "redteam_yara", "redteam_opsec", "redteam_plan", "redteam_phish", "redteam_detect", "redteam_kit", "redteam_arsenal", "redteam_creds", "redteam_gate", "redteam_workflow", "redteam_opplan", "redteam_codescan", "redteam_artifacts", "redteam_agents"} {
+	for _, name := range []string{"redteam_recon", "redteam_surface", "redteam_sigma", "redteam_yara", "redteam_opsec", "redteam_plan", "redteam_phish", "redteam_detect", "redteam_kit", "redteam_arsenal", "redteam_creds", "redteam_gate", "redteam_workflow", "redteam_opplan", "redteam_codescan", "redteam_artifacts", "redteam_pipeline", "redteam_handoff", "redteam_agents"} {
 		if loop.ToolRegistry.Get(name) == nil {
 			t.Fatalf("agent cannot call %q", name)
 		}

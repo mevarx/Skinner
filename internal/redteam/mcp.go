@@ -223,19 +223,47 @@ var mcpTools = []mcpToolDef{
 	},
 	{
 		Name:        "redteam_pipeline",
-		Description: "Offline OPPLAN to specialist, verifier, and scribe handoff planner: maps ready objectives to persona roles, emits a delegate_parallel payload, queues verifier tasks for completed findings, and reports when scribe reporting is ready. Planning metadata only; never dispatches work.",
+		Description: "Offline OPPLAN to specialist, verifier, and scribe handoff planner: maps ready objectives to persona roles, emits a delegate_parallel payload with role result schemas, queues verifier tasks for completed findings and candidate ledger findings, emits replan tasks for blocked objectives, and reports when scribe reporting is ready. Planning metadata only; never dispatches work.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"evidence":     map[string]any{"type": "string", "description": "OPPLAN JSON document (max 256 KiB)."},
-				"max_parallel": map[string]any{"type": "integer", "minimum": 1, "maximum": 16},
+				"evidence":           map[string]any{"type": "string", "description": "OPPLAN JSON document (max 256 KiB)."},
+				"max_parallel":       map[string]any{"type": "integer", "minimum": 1, "maximum": 16},
+				"verified_findings":  map[string]any{"type": "integer", "minimum": 0},
+				"candidate_findings": map[string]any{"type": "integer", "minimum": 0},
 			},
 			"required": []string{"evidence"},
 		},
 	},
 	{
+		Name:        "redteam_handoff",
+		Description: "Build offline role-bound delegation payloads for one or more red-team roles, including each role's handoff contract and JSON result schema. Planning metadata only; never dispatches workers or contacts targets.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"tasks": map[string]any{
+					"type":     "array",
+					"minItems": 1,
+					"maxItems": 16,
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"role":          map[string]any{"type": "string"},
+							"task":          map[string]any{"type": "string"},
+							"objective_id":  map[string]any{"type": "string"},
+							"evidence_refs": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						},
+						"required": []string{"role", "task"},
+					},
+				},
+				"mode": map[string]any{"type": "string", "enum": []string{"read_only"}},
+			},
+			"required": []string{"tasks"},
+		},
+	},
+	{
 		Name:        "redteam_agents",
-		Description: "Return the offline red-team agent roster: roles, phases, ready-to-paste prompts, and bound analyzer tools.",
+		Description: "Return the offline red-team agent roster: roles, phases, ready-to-paste prompts, bound analyzer tools, and handoff contracts.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 	},
 }
@@ -378,7 +406,26 @@ func callMCPTool(name string, args map[string]any) (map[string]any, error) {
 		if n, ok := args["max_parallel"].(float64); ok {
 			opts.MaxParallel = int(n)
 		}
+		if n, ok := args["verified_findings"].(float64); ok {
+			opts.VerifiedFindings = int(n)
+		}
+		if n, ok := args["candidate_findings"].(float64); ok {
+			opts.CandidateFindings = int(n)
+		}
 		payload = BuildPipeline(strings.NewReader(strArg("evidence")), opts)
+	case "redteam_handoff":
+		var in struct {
+			Tasks []HandoffRequest `json:"tasks"`
+			Mode  string           `json:"mode"`
+		}
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, fmt.Errorf("invalid redteam_handoff arguments: %w", err)
+		}
+		payload = buildHandoffPlan(in.Tasks, in.Mode)
 	case "redteam_agents":
 		payload = Agents()
 	default:
@@ -402,6 +449,8 @@ func callMCPTool(name string, args map[string]any) (map[string]any, error) {
 	case ArtifactReport:
 		isError = v.Verdict == "incomplete"
 	case PipelinePlan:
+		isError = v.Verdict == "incomplete"
+	case HandoffPlan:
 		isError = v.Verdict == "incomplete"
 	}
 	return map[string]any{

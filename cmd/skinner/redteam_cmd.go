@@ -355,8 +355,8 @@ func newRedTeamDelegationCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
 			out := cmd.OutOrStdout()
-			fmt.Fprintln(out, "A delegated role resolves through the harness's WorkerPersonas map.")
-			fmt.Fprintln(out, "The role name is the entire contract: it selects the system prompt and the bound tools.")
+			fmt.Fprintln(out, "A delegated role resolves through the harness's WorkerPersonas, WorkerRoleTools, and result schemas.")
+			fmt.Fprintln(out, "The role name selects the system prompt, bound red-team analyzers, and validated JSON result contract (scribe returns Markdown).")
 			fmt.Fprintln(out)
 			fmt.Fprintf(out, "%-10s %-22s %-46s %s\n", "ROLE", "PHASE", "TOOLS", "HANDS OFF")
 			for _, agent := range redteam.Agents() {
