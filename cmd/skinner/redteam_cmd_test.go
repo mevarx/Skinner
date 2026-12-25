@@ -135,6 +135,12 @@ func TestApplyRedTeamPersona(t *testing.T) {
 	if len(loop.WorkerPersonas) != 11 || loop.WorkerPersonas["scribe"] == "" || loop.WorkerPersonas["phishing"] == "" || loop.WorkerPersonas["verifier"] == "" {
 		t.Fatalf("worker personas not wired: %+v", len(loop.WorkerPersonas))
 	}
+	if len(loop.WorkerRoleTools) != 11 || len(loop.WorkerRoleTools["kit"]) == 0 {
+		t.Fatalf("worker role tool scopes not wired: %+v", len(loop.WorkerRoleTools))
+	}
+	if len(loop.WorkerRoleOrder) != 11 || loop.WorkerRoleOrder[0] != "recon" || loop.WorkerRoleOrder[10] != "scribe" {
+		t.Fatalf("worker role order not wired: %+v", loop.WorkerRoleOrder)
+	}
 	if err := applyRedTeamPersona(loop, "unknown"); err == nil {
 		t.Fatal("expected an error for an unknown agent")
 	}

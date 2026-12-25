@@ -267,10 +267,12 @@ func TestDelegateParallelAppliesRedTeamPersonasAndAnalyzers(t *testing.T) {
 	}
 
 	reg := provider.NewRegistry()
+	var orchSystem string
 	orchestrator := &orchMockProvider{
 		name: "mock-orchestrator",
-		reply: func(idx int, _ string, _ []provider.Message, _ []provider.ToolSpec) []provider.StreamChunk {
+		reply: func(idx int, _ string, history []provider.Message, _ []provider.ToolSpec) []provider.StreamChunk {
 			if idx == 0 {
+				orchSystem = history[0].Content
 				return []provider.StreamChunk{
 					{ToolCalls: []provider.ToolCall{{
 						ID:   "tc_parallel",
@@ -348,6 +350,8 @@ func TestDelegateParallelAppliesRedTeamPersonasAndAnalyzers(t *testing.T) {
 	loop.ContextManager = NewContextManager(0)
 	loop.WorkspaceRoot = root
 	loop.WorkerPersonas = redteam.PersonaMap()
+	loop.WorkerRoleTools = redteam.RoleToolMap()
+	loop.WorkerRoleOrder = redteam.Chain()
 	loop.SetOrchestration(OrchestrationConfig{
 		Enabled:              true,
 		OrchestratorProvider: "mock-orchestrator",
@@ -392,6 +396,15 @@ func TestDelegateParallelAppliesRedTeamPersonasAndAnalyzers(t *testing.T) {
 	}
 	if strings.Contains(creds.result, "4b9f2a7c8d1e6f30") {
 		t.Errorf("creds worker echoed the captured secret: %q", creds.result)
+	}
+	if containsString(kit.tools, "redteam_creds") || containsString(kit.tools, "redteam_surface") {
+		t.Errorf("kit worker was not scoped to its bound analyzers: %v", kit.tools)
+	}
+	if containsString(creds.tools, "redteam_kit") || containsString(creds.tools, "redteam_codescan") {
+		t.Errorf("creds worker was not scoped to its bound analyzers: %v", creds.tools)
+	}
+	if !strings.Contains(orchSystem, "Red-Team Delegation Protocol") || !strings.Contains(orchSystem, "recon -> surface") {
+		t.Errorf("orchestrator prompt is missing the red-team delegation protocol: %s", orchSystem)
 	}
 }
 

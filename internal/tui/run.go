@@ -66,6 +66,8 @@ func Run(
 	promptProfile agent.PromptProfile,
 	persona string,
 	workerPersonas map[string]string,
+	workerRoleTools map[string][]string,
+	workerRoleOrder []string,
 	mem agent.MemorySettings,
 ) error {
 	// Resolve the theme before any model exists: the style bag is global, so
@@ -83,6 +85,8 @@ func Run(
 	engine.PromptProfile = promptProfile
 	engine.Persona = persona
 	engine.WorkerPersonas = workerPersonas
+	engine.WorkerRoleTools = workerRoleTools
+	engine.WorkerRoleOrder = workerRoleOrder
 	engine.GuardConfig = guardCfg
 	engine.ContextManager = agent.NewContextManager(maxContextTokens)
 	engine.ContextManager.AutoCompact = autoCompact

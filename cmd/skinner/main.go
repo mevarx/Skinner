@@ -686,7 +686,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 				sidebar.SessionTitle = rec.Title
 			}
 		}
-		return tui.Run(ctx, providerRegistry, sess, toolRegistry, approval, effectiveVersion(), workspaceRoot, guardCfg, cfg.Tools.MaxContextTokens, cfg.Context.AutoCompact, cfg.Context.KeepRecentTokens, planStore, scratchpadStore, verifyCommand, cfg.Tools.VerifyOnCompletion, verifyTimeout, cfg.Tools.VerifyRetryOnFailure, motion, theme, sidebar, hookRunner, workers, orchestration, promptProfile, loop.Persona, loop.WorkerPersonas, agent.MemorySettings{
+		return tui.Run(ctx, providerRegistry, sess, toolRegistry, approval, effectiveVersion(), workspaceRoot, guardCfg, cfg.Tools.MaxContextTokens, cfg.Context.AutoCompact, cfg.Context.KeepRecentTokens, planStore, scratchpadStore, verifyCommand, cfg.Tools.VerifyOnCompletion, verifyTimeout, cfg.Tools.VerifyRetryOnFailure, motion, theme, sidebar, hookRunner, workers, orchestration, promptProfile, loop.Persona, loop.WorkerPersonas, loop.WorkerRoleTools, loop.WorkerRoleOrder, agent.MemorySettings{
 			Store:          memoryStore,
 			SelfImprove:    cfg.Memory.SelfImprove,
 			MaxRecallItems: cfg.Memory.MaxRecallItems,

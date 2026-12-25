@@ -403,6 +403,8 @@ func newRedTeamAgentCommand() *cobra.Command {
 // inherit that role's system prompt.
 func applyRedTeamPersona(loop *agent.AgentLoop, name string) error {
 	loop.WorkerPersonas = redteam.PersonaMap()
+	loop.WorkerRoleTools = redteam.RoleToolMap()
+	loop.WorkerRoleOrder = redteam.Chain()
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil

@@ -132,6 +132,19 @@ func orchestrationSystemAddendum(cfg OrchestrationConfig) string {
 	)
 }
 
+// redTeamOrchestrationAddendum describes the offline red-team delegation
+// protocol when the session carries a role roster. It is guidance for the
+// orchestrator only; role scoping and safety rules are enforced in code.
+func redTeamOrchestrationAddendum(order []string) string {
+	return "## Red-Team Delegation Protocol\n" +
+		"This session carries the offline red-team roster. A delegated `role` matching a roster name receives that role's persona and only its bound red-team analyzer tools; other read-only tools stay available.\n" +
+		"- Default engagement chain: " + strings.Join(order, " -> ") + ".\n" +
+		"- Fan out independent analysis with `delegate_parallel`; keep dependent handoffs ordered. Pass workspace-relative evidence paths and objective ids, never raw secrets or pasted analyzer output.\n" +
+		"- Use `redteam_pipeline` for OPPLAN-driven dispatch and `redteam_handoff` for ad-hoc role briefs; both emit paste-ready delegation payloads with role result schemas.\n" +
+		"- Treat worker reports as claims. Have `verifier` run `redteam_gate` and `redteam_artifacts` before `scribe` writes the final report; unresolved candidate findings defer reporting.\n" +
+		"- Workers cannot delegate further. Every role works offline: no live target contact, exploit execution, credential replay, or reproduced secret values."
+}
+
 // SetOrchestration updates orchestration settings, registers or unregisters the
 // delegation tools on ToolRegistry, and refreshes the system prompt.
 func (a *AgentLoop) SetOrchestration(cfg OrchestrationConfig) {
@@ -401,19 +414,43 @@ func (a *AgentLoop) resolveSubagentTarget(req subagentRequest) (provider.Provide
 	return p, provName, model, nil
 }
 
-func (a *AgentLoop) buildReadOnlyWorkerRegistry() *tools.Registry {
+func (a *AgentLoop) buildReadOnlyWorkerRegistry(role string) *tools.Registry {
 	child := tools.NewRegistry()
 	if a.ToolRegistry == nil {
 		return child
+	}
+	// When role-scoped analyzer bindings are configured, a delegated roster
+	// role sees only its own red-team analyzers. Tools outside the roster's
+	// analyzer union (generic readers, ledger query, roster) stay available,
+	// and a non-roster role keeps the full read-only set.
+	role = strings.ToLower(strings.TrimSpace(role))
+	var scopedUnion, allowed map[string]struct{}
+	if roleTools, ok := a.WorkerRoleTools[role]; ok {
+		scopedUnion = make(map[string]struct{})
+		for _, names := range a.WorkerRoleTools {
+			for _, name := range names {
+				scopedUnion[name] = struct{}{}
+			}
+		}
+		allowed = make(map[string]struct{}, len(roleTools))
+		for _, name := range roleTools {
+			allowed[name] = struct{}{}
+		}
 	}
 	for _, name := range a.ToolRegistry.List() {
 		tool := a.ToolRegistry.Get(name)
 		if tool == nil || name == "plan" || name == "scratchpad" || name == "inspect_worker_patch" {
 			continue
 		}
-		if a.toolIsReadOnly(tool, name) {
-			_ = child.Register(tool)
+		if !a.toolIsReadOnly(tool, name) {
+			continue
 		}
+		if _, scoped := scopedUnion[name]; scoped {
+			if _, ok := allowed[name]; !ok {
+				continue
+			}
+		}
+		_ = child.Register(tool)
 	}
 	return child
 }
@@ -520,7 +557,7 @@ func (a *AgentLoop) runSubagent(live *liveWorker, result WorkerResult, baseline 
 		sys += "\n\nReturn exactly one JSON value as your final response. Match the supplied JSON Schema and omit Markdown fences and surrounding prose. Use tools as needed before the final response.\n<result_schema>\n" + string(contract.raw) + "\n</result_schema>"
 	}
 	childSession.AddMessage(provider.Message{Role: "system", Content: sys})
-	childTools := a.buildReadOnlyWorkerRegistry()
+	childTools := a.buildReadOnlyWorkerRegistry(result.Role)
 	approval := a.Approval
 	if approval == nil {
 		approval = tools.NewApprovalGate()

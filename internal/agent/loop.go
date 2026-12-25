@@ -201,6 +201,13 @@ type AgentLoop struct {
 	// WorkerPersonas maps a delegated role name to a persona. When a
 	// subagent's role matches, its system prompt uses that persona.
 	WorkerPersonas map[string]string
+	// WorkerRoleTools optionally narrows the red-team analyzer tools a
+	// delegated role can call. Keys are lower-case role names; tools outside
+	// the mapped analyzer set (generic readers, ledger) stay available.
+	WorkerRoleTools map[string][]string
+	// WorkerRoleOrder lists role names in engagement order for the delegation
+	// protocol block. Empty disables the role-aware orchestration guidance.
+	WorkerRoleOrder []string
 	// Plan, when set, is rendered into the system prompt and updated by the
 	// plan tool.
 	Plan *tools.PlanStore
@@ -539,6 +546,9 @@ func (a *AgentLoop) EnsureSystemPrompt() {
 	if a.Orchestration.Enabled && !a.FocusedEdits {
 		prompt += "\n\n" + orchestrationSystemAddendum(a.Orchestration)
 		prompt += "\nFull-mode worker policy: " + a.WorkerSettings.Runner.Description() + "."
+		if len(a.WorkerRoleOrder) > 0 {
+			prompt += "\n\n" + redTeamOrchestrationAddendum(a.WorkerRoleOrder)
+		}
 	}
 	a.Session.SetSystemMessage(prompt)
 }
