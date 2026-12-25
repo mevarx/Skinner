@@ -81,7 +81,7 @@ func TestVerifyArtifactsRejectsBrokenManifests(t *testing.T) {
 		"artifacts-engagement-missing", "artifacts-path-invalid", "artifacts-sha-invalid",
 		"artifacts-kind-invalid", "artifacts-status-invalid", "artifacts-id-missing",
 		"artifacts-duplicate-id", "artifacts-severity-missing", "artifacts-actor-missing",
-		"artifacts-evidence-path", "artifacts-secret-value",
+		"artifacts-evidence-path", "artifacts-secret-value", "artifacts-size-invalid",
 	} {
 		if !hasArtifactRule(rep, rule) {
 			t.Fatalf("missing %s in %+v", rule, rep.Findings)
@@ -124,4 +124,69 @@ func hasArtifactRule(rep ArtifactReport, rule string) bool {
 		}
 	}
 	return false
+}
+
+func TestVerifyArtifactsSizeHandling(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "empty.md"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "note.md"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	emptyDigest := sha256.Sum256(nil)
+	noteDigest := sha256.Sum256([]byte("x"))
+	manifest := func(size string) string {
+		if size != "" {
+			size = ",\"size\":" + size
+		}
+		return fmt.Sprintf(`{"engagement":"lab-a","artifacts":[
+			{"id":"zero-ok","path":"empty.md","sha256":%q%s,"kind":"evidence","status":"committed","actor":"recon"},
+			{"id":"zero-mismatch","path":"note.md","sha256":%q%s,"kind":"evidence","status":"committed","actor":"recon"}
+		]}`, hex.EncodeToString(emptyDigest[:]), size, hex.EncodeToString(noteDigest[:]), size)
+	}
+
+	// size 0 is an explicit empty-file check, not "unknown".
+	rep := VerifyArtifacts(strings.NewReader(manifest("0")), root)
+	if !hasArtifactRule(rep, "artifacts-size-mismatch") {
+		t.Fatalf("expected size mismatch for non-empty file recorded as size 0, got %+v", rep)
+	}
+	if rep.VerifiedCount != 1 {
+		t.Fatalf("only the empty file should verify with size 0, got %+v", rep)
+	}
+	if len(rep.Rows) != 2 {
+		t.Fatalf("expected two rows, got %+v", rep.Rows)
+	}
+	for _, row := range rep.Rows {
+		switch row.ID {
+		case "zero-ok":
+			if !row.SizeOK {
+				t.Fatalf("zero-byte file with size 0 must verify: %+v", row)
+			}
+		case "zero-mismatch":
+			if row.SizeOK {
+				t.Fatalf("non-empty file with size 0 must not match: %+v", row)
+			}
+		default:
+			t.Fatalf("unexpected row %+v", row)
+		}
+	}
+
+	// Omitted size stays unknown and does not fail consistency.
+	rep = VerifyArtifacts(strings.NewReader(manifest("")), root)
+	if rep.Verdict != "clear" || len(rep.Findings) != 0 || rep.VerifiedCount != 2 {
+		t.Fatalf("omitted size should verify by digest alone, got %+v", rep)
+	}
+
+	// Negative size is a manifest defect, not a size mismatch.
+	rep = VerifyArtifacts(strings.NewReader(manifest("-5")), root)
+	if !hasArtifactRule(rep, "artifacts-size-invalid") {
+		t.Fatalf("expected negative size defect, got %+v", rep.Findings)
+	}
+	if hasArtifactRule(rep, "artifacts-size-mismatch") {
+		t.Fatalf("negative size must not also be reported as a file mismatch: %+v", rep.Findings)
+	}
+	if rep.VerifiedCount != 0 {
+		t.Fatalf("artifact with a negative size must not count as verified: %+v", rep)
+	}
 }

@@ -52,7 +52,7 @@ type artifactEntry struct {
 	ID       string   `json:"id"`
 	Path     string   `json:"path"`
 	SHA256   string   `json:"sha256"`
-	Size     int64    `json:"size,omitempty"`
+	Size     *int64   `json:"size,omitempty"`
 	Kind     string   `json:"kind,omitempty"`
 	Status   string   `json:"status,omitempty"`
 	Severity string   `json:"severity,omitempty"`
@@ -174,6 +174,10 @@ func VerifyArtifacts(in io.Reader, root string) ArtifactReport {
 		if hashErr != nil {
 			flag("artifacts-sha-invalid", "high", "artifact "+id+" has no valid sha256", "Record the 64-hex SHA-256 of the stored artifact bytes.")
 		}
+		sizeInvalid := entry.Size != nil && *entry.Size < 0
+		if sizeInvalid {
+			flag("artifacts-size-invalid", "medium", "artifact "+id+" has a negative size", "Remove the size, or record the exact non-negative byte count of the stored artifact.")
+		}
 		if rootAbs != "" && expected != "" && strings.TrimSpace(entry.Path) != "" {
 			result, verifyErr := verifyArtifactFile(rootAbs, entry.Path, expected, entry.Size)
 			switch {
@@ -187,13 +191,13 @@ func VerifyArtifacts(in io.Reader, root string) ArtifactReport {
 				flag("artifacts-unreadable", "medium", "artifact "+id+" could not be read", verifyErr.Error())
 			case !result.HashOK:
 				flag("artifacts-hash-mismatch", "high", "artifact "+id+" does not match its recorded sha256", "Do not trust the changed artifact; re-review it and record a new digest if the change is legitimate.")
-			case !result.SizeOK:
+			case !result.SizeOK && !sizeInvalid:
 				flag("artifacts-size-mismatch", "medium", "artifact "+id+" does not match its recorded size", "Recompute the manifest from the reviewed bytes; a size mismatch means the file changed.")
 			}
 			row.Present = result.Present
 			row.HashOK = result.HashOK
 			row.SizeOK = result.SizeOK
-			if result.Present && result.HashOK && result.SizeOK {
+			if result.Present && result.HashOK && result.SizeOK && !sizeInvalid {
 				report.VerifiedCount++
 			}
 		}
@@ -268,7 +272,7 @@ type artifactFileResult struct {
 	SizeOK  bool
 }
 
-func verifyArtifactFile(root, rel, expected string, size int64) (artifactFileResult, error) {
+func verifyArtifactFile(root, rel, expected string, size *int64) (artifactFileResult, error) {
 	path := filepath.Join(root, filepath.FromSlash(rel))
 	absRoot, _ := filepath.Abs(root)
 	absPath, _ := filepath.Abs(path)
@@ -303,8 +307,12 @@ func verifyArtifactFile(root, rel, expected string, size int64) (artifactFileRes
 		return artifactFileResult{}, errArtifactOversized
 	}
 	actual := hex.EncodeToString(hasher.Sum(nil))
+	sizeOK := true
+	if size != nil {
+		sizeOK = *size >= 0 && written == *size
+	}
 	return artifactFileResult{
 		Present: true, HashOK: actual == expected,
-		SizeOK: size <= 0 || written == size,
+		SizeOK: sizeOK,
 	}, nil
 }
