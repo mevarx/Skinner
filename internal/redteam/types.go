@@ -26,6 +26,7 @@ type Finding struct {
 	Count       int    `json:"count,omitempty"`
 	Severity    string `json:"severity,omitempty"`
 	Phase       string `json:"phase,omitempty"`
+	Role        string `json:"role,omitempty"`
 	Technique   string `json:"technique,omitempty"`
 	Indicator   string `json:"indicator,omitempty"`
 	Remediation string `json:"remediation"`

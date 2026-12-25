@@ -77,9 +77,64 @@ var ttpCatalog = map[string]ttpInfo{
 	"T1565":     {"impact", "Review the tampered artifact or data path; verify integrity against a known-good digest and restore from a trusted copy."},
 }
 
+// phaseRole maps a kill-chain phase to the roster role best placed to own the
+// next validation step when no technique-specific route applies.
+var phaseRole = map[string]string{
+	"reconnaissance":       "recon",
+	"resource-development": "kit",
+	"initial-access":       "exploit",
+	"execution":            "exploit",
+	"persistence":          "detection",
+	"privilege-escalation": "exploit",
+	"defense-evasion":      "detection",
+	"credential-access":    "creds",
+	"discovery":            "recon",
+	"lateral-movement":     "detection",
+	"collection":           "kit",
+	"command-and-control":  "detection",
+	"exfiltration":         "detection",
+	"impact":               "verifier",
+}
+
+// ttpRoleCatalog pins techniques whose owning role is more specific than the
+// phase default, so redteam_plan routes work to the roster role whose contract
+// names that evidence.
+var ttpRoleCatalog = map[string]string{
+	"T1610":     "surface",
+	"T1611":     "surface",
+	"T1566":     "phishing",
+	"T1056.003": "phishing",
+	"T1027":     "kit",
+	"T1195.002": "kit",
+	"T1105":     "arsenal",
+	"T1587.001": "arsenal",
+	"T1070.004": "opsec",
+	"T1485":     "opsec",
+	"T1565":     "verifier",
+	"T1558":     "detection",
+	"T1558.003": "detection",
+	"T1558.004": "detection",
+	"T1110.003": "detection",
+}
+
+// techniqueRole returns the roster role that owns a technique, or "" when the
+// technique is unknown and should stay unmapped.
+func techniqueRole(technique string) string {
+	technique = strings.ToUpper(strings.TrimSpace(technique))
+	if role, ok := ttpRoleCatalog[technique]; ok {
+		return role
+	}
+	info, ok := ttpCatalog[technique]
+	if !ok {
+		return ""
+	}
+	return phaseRole[info.phase]
+}
+
 // Plan turns captured evidence or an earlier report into an ordered engagement
-// plan. It extracts ATT&CK technique IDs, maps each to a phase and operator
-// action, and sorts them by kill-chain order. Fully offline and deterministic.
+// plan. It extracts ATT&CK technique IDs, maps each to a phase, owning roster
+// role, and operator action, and sorts them by kill-chain order. Fully offline
+// and deterministic.
 func Plan(in io.Reader) Report {
 	report := Report{Check: "plan", Findings: []Finding{}}
 	raw, err := readBounded(in, MaxEvidenceBytes)
@@ -118,6 +173,7 @@ func Plan(in io.Reader) Report {
 			Rule:        fmt.Sprintf("plan-step-%02d", idx+1),
 			Severity:    "",
 			Phase:       info.phase,
+			Role:        techniqueRole(technique),
 			Technique:   technique,
 			Remediation: info.action,
 		})

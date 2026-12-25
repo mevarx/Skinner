@@ -31,6 +31,12 @@ func TestPlanMapsEveryAnalyzerTechnique(t *testing.T) {
 		if finding.Rule == "" || finding.Remediation == "" {
 			t.Fatalf("incomplete plan step: %+v", finding)
 		}
+		if finding.Role == "" {
+			t.Fatalf("technique %s has no owning role: %+v", finding.Technique, finding)
+		}
+		if _, ok := Lookup(finding.Role); !ok {
+			t.Fatalf("technique %s routed to unknown role %q", finding.Technique, finding.Role)
+		}
 	}
 	known := make(map[string]string, len(techniques))
 	for _, technique := range techniques {
@@ -39,6 +45,20 @@ func TestPlanMapsEveryAnalyzerTechnique(t *testing.T) {
 	for _, finding := range rep.Findings {
 		if known[finding.Technique] != finding.Phase {
 			t.Fatalf("plan phase for %s = %q, catalog has %q", finding.Technique, finding.Phase, known[finding.Technique])
+		}
+	}
+	roles := make(map[string]string, len(rep.Findings))
+	for _, finding := range rep.Findings {
+		roles[finding.Technique] = finding.Role
+	}
+	for technique, want := range map[string]string{
+		"T1611": "surface", "T1566": "phishing", "T1056.003": "phishing",
+		"T1027": "kit", "T1105": "arsenal", "T1070.004": "opsec",
+		"T1485": "opsec", "T1565": "verifier", "T1595.002": "recon",
+		"T1003": "creds", "T1071": "detection", "T1610": "surface",
+	} {
+		if roles[technique] != want {
+			t.Fatalf("technique %s routed to %q, want %q", technique, roles[technique], want)
 		}
 	}
 }

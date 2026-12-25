@@ -240,6 +240,9 @@ func TestPlanOrdersByPhaseAndFlagsUnknown(t *testing.T) {
 	if len(rep.TTPs) != 4 {
 		t.Fatalf("expected 4 deduped TTPs, got %+v", rep.TTPs)
 	}
+	if len(rep.Findings) != 4 || rep.Findings[0].Role != "surface" || rep.Findings[2].Role != "opsec" || rep.Findings[3].Role != "" {
+		t.Fatalf("unexpected plan role routing: %+v", rep.Findings)
+	}
 }
 
 func TestAgentsRoster(t *testing.T) {
