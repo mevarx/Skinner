@@ -62,6 +62,7 @@ type Report struct {
 // IOCSet holds deduplicated, sorted indicators extracted during recon.
 type IOCSet struct {
 	IPv4    []string `json:"ipv4,omitempty"`
+	IPv6    []string `json:"ipv6,omitempty"`
 	CIDRs   []string `json:"cidrs,omitempty"`
 	Domains []string `json:"domains,omitempty"`
 	URLs    []string `json:"urls,omitempty"`
