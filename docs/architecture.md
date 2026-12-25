@@ -510,13 +510,14 @@ bounded to 1–6 workers) and injects orchestration guidance into the system
 prompt. When a red-team persona is active (or `WorkerPersonas` is populated),
 delegated `role` names matching the 11-role roster (`recon`, `surface`,
 `detection`, `phishing`, `kit`, `arsenal`, `creds`, `opsec`, `exploit`, `verifier`,
-`scribe`) automatically receive that role's persona, and `read_only` workers retain all
-tools implementing `ReadOnly() bool` (including all 16 red-team analyzers) while
-dropping delegation tools. Subagent tool calls, text deltas, token counts, and completion summaries
+`scribe`) automatically receive that role's persona and are scoped to the role's bound
+red-team analyzers; generic read-only tools stay available, while delegation tools and
+`redteam_handoff` are dropped. Orchestrated red-team sessions also get a delegation
+protocol block (chain order, fan-out guidance, pipeline/handoff usage, verifier-before-scribe). Subagent tool calls, text deltas, token counts, and completion summaries
 stream over `EventSubagentUpdate` to the TUI's `orchestration.go` topology bar,
 sidebar tree, skull activity indicator, and `Ctrl+A` read-only inspector.
 
-For typed handoffs, add a `result_schema` JSON Schema object to a
+Roster roles publish per-role result schemas (`redteam.ResultSchemaFor`); `redteam_pipeline` and `redteam_handoff` put the matching `result_schema` into their delegation payloads so typed worker reports validate automatically. For typed handoffs in other sessions, add a `result_schema` JSON Schema object to a
 `delegate_subagent` request or to any task in `delegate_parallel`. The worker
 returns one JSON value as its final response. Skinner validates it locally and
 puts the parsed, publishable value in the worker's `result` field. The JSON

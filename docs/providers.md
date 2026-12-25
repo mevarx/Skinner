@@ -146,7 +146,7 @@ Use `/orchestrate` (alias `/orch`) or `--orchestrate` to run a **heterogeneous m
 
 - Assign one provider/model as the **Orchestrator** (planning and synthesis) and a separate provider/model for **Worker Subagents** (e.g., Claude Opus planning while DeepSeek or Gemini Flash workers execute tasks).
 - Enabling orchestration registers `delegate_subagent` (single scoped `read_only` or `full` task) and `delegate_parallel` (concurrent fan-out up to `MaxConcurrent`, capped at 6).
-- In red-team sessions (`--persona`), `WorkerPersonas` automatically maps any delegated `role` matching the 11-role roster (`recon`, `surface`, `detection`, `phishing`, `kit`, `arsenal`, `creds`, `opsec`, `exploit`, `verifier`, `scribe`) to that role's persona and read-only analyzers (`ReadOnly() bool`). See [redteam.md](redteam.md).
+- In red-team sessions (`--persona`), delegated `role` names matching the 11-role roster (`recon`, `surface`, `detection`, `phishing`, `kit`, `arsenal`, `creds`, `opsec`, `exploit`, `verifier`, `scribe`) resolve to that role's persona and are scoped to its bound read-only analyzers; orchestrated sessions also receive a red-team delegation protocol block. See [redteam.md](redteam.md).
 - Press `Ctrl+A` anytime to toggle the read-only subagent inspector and view live tool calls, streamed output, token counts, and elapsed time per worker.
 
 Because `/model` validates against the live list, a gateway that does not
