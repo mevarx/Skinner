@@ -115,6 +115,10 @@ func isReservedIPv4(ip string) bool {
 // instance and an operator can bound what a capture proves. It never executes
 // the tree, never loads a binary, and never opens a socket.
 func AuditKit(dir string) Report {
+	return auditKit(dir, MaxKitFiles, MaxKitTotalBytes)
+}
+
+func auditKit(dir string, maxFiles int, maxTotalBytes int64) Report {
 	report := Report{Check: "kit", Findings: []Finding{}}
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
@@ -124,9 +128,13 @@ func AuditKit(dir string) Report {
 	}
 
 	var paths []string
+	truncatedFiles := false
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil // never follow links out of the profiled tree
 		}
 		if d.IsDir() {
 			if p != dir {
@@ -137,7 +145,8 @@ func AuditKit(dir string) Report {
 			}
 			return nil
 		}
-		if len(paths) >= MaxKitFiles {
+		if len(paths) >= maxFiles {
+			truncatedFiles = true
 			return fs.SkipAll
 		}
 		paths = append(paths, p)
@@ -148,6 +157,9 @@ func AuditKit(dir string) Report {
 		finalizeVerdict(&report)
 		return report
 	}
+	if truncatedFiles {
+		report.Gaps = append(report.Gaps, "directory exceeds the file cap; kit profile is partial")
+	}
 	sort.Strings(paths)
 
 	ips := make(map[string]struct{})
@@ -157,10 +169,11 @@ func AuditKit(dir string) Report {
 	scanned := 0
 
 	for _, p := range paths {
-		if read >= MaxKitTotalBytes {
+		if read >= maxTotalBytes {
+			report.Gaps = append(report.Gaps, "file content exceeds the total read cap; kit profile is partial")
 			break
 		}
-		stat, err := os.Stat(p)
+		stat, err := os.Lstat(p)
 		if err != nil || !stat.Mode().IsRegular() || stat.Size() > MaxKitFileBytes {
 			continue
 		}

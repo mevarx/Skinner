@@ -65,3 +65,45 @@ func TestAuditKitSkipsOversizedFiles(t *testing.T) {
 		t.Fatalf("reviewed = %d, want 1 (oversized file skipped)", rep.Reviewed)
 	}
 }
+
+func TestAuditKitSkipsSymlinks(t *testing.T) {
+	outside := t.TempDir()
+	secretFile := filepath.Join(outside, "outside.go")
+	body := "package outside\n\nvar x = \"httputil.NewSingleHostReverseProxy\"\n"
+	if err := os.WriteFile(secretFile, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "inside.go"), []byte("package inside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.go")
+	if err := os.Symlink(secretFile, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	rep := AuditKit(dir)
+	if rep.Reviewed != 1 {
+		t.Fatalf("symlink should be skipped; reviewed = %d", rep.Reviewed)
+	}
+	if hasRule(rep, "kit-relay") {
+		t.Fatalf("profiled file behind symlink outside the tree: %+v", rep.Findings)
+	}
+}
+
+func TestAuditKitReportsCapsAsGaps(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.go", "b.go", "c.go"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("package kit\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep := auditKit(dir, 2, MaxKitTotalBytes)
+	if rep.Reviewed != 2 || rep.Verdict != "incomplete" || len(rep.Gaps) == 0 {
+		t.Fatalf("file cap should be reported as a gap: %+v", rep)
+	}
+
+	rep = auditKit(dir, MaxKitFiles, 8)
+	if rep.Verdict != "incomplete" || len(rep.Gaps) == 0 {
+		t.Fatalf("total byte cap should be reported as a gap: %+v", rep)
+	}
+}
